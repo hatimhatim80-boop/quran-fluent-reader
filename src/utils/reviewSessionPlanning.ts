@@ -14,8 +14,9 @@ export interface ReviewCardFilter {
 export function selectReviewCards(cards: SRSCard[], filter: ReviewCardFilter, now = Date.now()): SRSCard[] {
   const pages = filter.pageNumbers === null ? null : new Set(filter.pageNumbers);
   const ids = new Set<string>();
+  const contentIds = new Set<string>();
   return cards.filter(card => {
-    if (!card?.id || ids.has(card.id) || !Number.isInteger(card.page) || card.page < 1 || card.page > 604) return false;
+    if (typeof card?.id !== 'string' || !card.id || typeof card.contentKey !== 'string' || typeof card.type !== 'string' || ids.has(card.id) || !Number.isInteger(card.page) || card.page < 1 || card.page > 604) return false;
     if (pages && !pages.has(card.page)) return false;
     if (filter.cardTypes && !filter.cardTypes.includes(card.type)) return false;
     if (filter.isUsable && !filter.isUsable(card)) return false;
@@ -33,7 +34,10 @@ export function selectReviewCards(cards: SRSCard[], filter: ReviewCardFilter, no
     if (filter.sessionType === 'due' && !due) return false;
     if (filter.sessionType === 'new' && !fresh) return false;
     if (filter.sessionType === 'mixed' && !due && !fresh) return false;
+    const contentId = `${card.type}:${card.page}:${card.contentKey}`;
+    if (card.type.startsWith('tahfeez-') && contentIds.has(contentId)) return false;
     ids.add(card.id);
+    contentIds.add(contentId);
     return true;
   });
 }
