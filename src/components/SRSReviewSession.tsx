@@ -7,6 +7,7 @@ import { Progress } from '@/components/ui/progress';
 import { ReviewCardIndex } from './ReviewCardIndex';
 import { Ban, ChevronLeft, ChevronRight, X, Eye, Settings2, Flag, List, Archive, ArchiveRestore, Play, Pause, SkipForward, Volume2 } from 'lucide-react';
 import { ReviewQueueEntry, partitionSessionCards, promoteDueQueue, getNextDueCountdownLabel } from '@/utils/reviewQueue';
+import { compareMushafCards } from '@/utils/reviewSessionPlanning';
 import { SessionFontSettings } from '@/components/SessionFontSettings';
 import { GhareebSourceSettings } from '@/components/GhareebSourceSettings';
 import { SessionRevealAudioSettings } from '@/components/SessionRevealAudioSettings';
@@ -86,7 +87,6 @@ export function SRSReviewSession({
   const updateSessionMeta = useReviewSessionStore(s => s.updateSession);
   const updateGeneralSession = useSessionsStore(s => s.updateSession);
   const markGeneralSessionPaused = useSessionsStore(s => s.markSessionPaused);
-  const markTahfeezSessionCompleted = useSessionsStore(s => s.markSessionCompleted);
   const markGeneralSessionCompleted = useSessionsStore(s => s.markSessionCompleted);
 
   const updateSessionSettings = useReviewSessionStore(s => s.updateSessionSettings);
@@ -169,7 +169,7 @@ export function SRSReviewSession({
     setActiveQueue(prev => {
       const arr = [...prev];
       if (mode === 'mushaf') {
-        arr.sort((a, b) => a.card.page - b.card.page || a.card.id.localeCompare(b.card.id));
+        arr.sort((a, b) => compareMushafCards(a.card, b.card));
       } else if (mode === 'random') {
         for (let i = arr.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -185,6 +185,8 @@ export function SRSReviewSession({
 
   // Dual-queue system
   const [activeQueue, setActiveQueue] = useState<ReviewQueueEntry[]>([]);
+  const [initialized, setInitialized] = useState(false);
+  const ratingLock = useRef<number | null>(null);
   const [delayedQueue, setDelayedQueue] = useState<ReviewQueueEntry[]>([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [reviewedCount, setReviewedCount] = useState(0);
@@ -209,7 +211,7 @@ export function SRSReviewSession({
   useEffect(() => { currentIdxRef.current = currentIdx; }, [currentIdx]);
 
   const persistSessionState = useCallback(() => {
-    if (!sessionId) return;
+    if (!sessionId || !initialized) return;
     const savedSession = useReviewSessionStore.getState().getSession(sessionId);
     const generalSessionId = savedSession?.settings?.generalSessionId;
     const reviewed = Array.from(reviewedIds);
@@ -218,16 +220,18 @@ export function SRSReviewSession({
       archivedInSession: Array.from(archivedIds),
       suspendedIds: Array.from(suspendedIds),
       currentIdx,
+      currentCardId: card?.id,
+      queueOrderIds: [...activeQueue, ...delayedQueue].map(entry => entry.card.id),
       ratingsMap: Object.fromEntries(ratingsMap),
     });
     if (generalSessionId) {
       updateGeneralSession(generalSessionId, {
-        currentPage: card?.page ?? 1,
+        currentPage: card?.page ?? useSessionsStore.getState().getSession(generalSessionId)?.currentPage ?? 1,
         lastOpenedAt: Date.now(),
-        progress: totalSeen > 0 ? Math.round((reviewed.length / totalSeen) * 100) : 0,
+        progress: totalSeen > 0 ? Math.min(100, Math.round((reviewed.length / totalSeen) * 100)) : 0,
       });
     }
-  }, [sessionId, reviewedIds, archivedIds, suspendedIds, currentIdx, ratingsMap, updateSessionMeta, updateGeneralSession, card?.page, totalSeen]);
+  }, [sessionId, initialized, reviewedIds, archivedIds, suspendedIds, currentIdx, ratingsMap, updateSessionMeta, updateGeneralSession, card?.page, card?.id, activeQueue, delayedQueue, totalSeen]);
 
   // Reset on new session
   useEffect(() => {
@@ -241,24 +245,26 @@ export function SRSReviewSession({
     const availableCards = cards.filter(
       (sessionCard) => !savedArchivedIds.has(sessionCard.id) && !savedSuspendedIds.has(sessionCard.id)
     );
-    const queues = partitionSessionCards(availableCards);
+    const now = Date.now();
+    const queues = partitionSessionCards(availableCards, now, enableRevealModes ? savedReviewedIds : undefined);
     // Honour this session's saved order so the chosen order really applies.
     const savedOrder = (savedSession?.settings?.order as QueueOrder) || 'smart';
-    if (savedOrder === 'mushaf') {
-      queues.activeQueue.sort((a, b) => a.card.page - b.card.page || a.card.id.localeCompare(b.card.id));
-    } else if (savedOrder === 'random') {
-      for (let i = queues.activeQueue.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [queues.activeQueue[i], queues.activeQueue[j]] = [queues.activeQueue[j], queues.activeQueue[i]];
-      }
+    // Card IDs already have the chosen order at creation. Restore the actual
+    // remaining order on resume rather than reshuffling random sessions.
+    if (savedSession?.queueOrderIds?.length) {
+      const rank = new Map(savedSession.queueOrderIds.map((id, i) => [id, i]));
+      queues.activeQueue.sort((a, b) => (rank.get(a.card.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.card.id) ?? Number.MAX_SAFE_INTEGER));
+    } else if (savedOrder === 'mushaf') {
+      queues.activeQueue.sort((a, b) => compareMushafCards(a.card, b.card));
     }
     setQueueOrder(savedOrder);
     setActiveQueue(queues.activeQueue);
     setDelayedQueue(queues.delayedQueue);
     nextOrderRef.current = queues.nextOrder;
-    setCurrentIdx(Math.min(savedSession?.currentIdx ?? 0, Math.max(queues.activeQueue.length - 1, 0)));
+    const savedIndex = savedSession?.currentCardId ? queues.activeQueue.findIndex(entry => entry.card.id === savedSession.currentCardId) : -1;
+    setCurrentIdx(savedIndex >= 0 ? savedIndex : Math.min(Math.max(savedSession?.currentIdx ?? 0, 0), Math.max(queues.activeQueue.length - 1, 0)));
     setReviewedCount(savedReviewedIds.size);
-    setTotalSeen(Math.max(availableCards.length, 1));
+    setTotalSeen(Math.max(savedSession?.cardIds.length ?? cards.length, 1));
     setReviewedIds(savedReviewedIds);
     setRatingsMap(savedRatingsMap);
     setArchivedIds(savedArchivedIds);
@@ -267,7 +273,9 @@ export function SRSReviewSession({
     setAnswerRevealed(false);
     setShowManualInterval(false);
     sessionCreatedAt.current = savedSession?.createdAt ?? Date.now();
-  }, [cards, getSavedSessionState]);
+    ratingLock.current = null;
+    setInitialized(true);
+  }, [cards, getSavedSessionState, enableRevealModes]);
 
   // Timer: promote delayed → active
   useEffect(() => {
@@ -380,11 +388,13 @@ export function SRSReviewSession({
   }, [answerRevealed, wordByWord, activeRevealMode, autoPaused, revealedWords, totalCardWords, wordRevealInterval]);
 
   // ── Recitation (never touches text reveal or session progress) ────────────
-  const [cardAyahRef, setCardAyahRef] = useState<AyahRef | null>(null);
+  const [resolvedAyah, setResolvedAyah] = useState<{ cardId: string; ref: AyahRef | null } | null>(null);
+  const cardAyahRef = resolvedAyah?.cardId === card?.id ? resolvedAyah?.ref ?? null : null;
   useEffect(() => {
     let cancelled = false;
-    if (!card || !getCardAyahRef) { setCardAyahRef(null); return; }
-    getCardAyahRef(card).then(ref => { if (!cancelled) setCardAyahRef(ref); }).catch(() => { if (!cancelled) setCardAyahRef(null); });
+    if (!card || !getCardAyahRef) { setResolvedAyah(null); return; }
+    setResolvedAyah(null);
+    getCardAyahRef(card).then(ref => { if (!cancelled) setResolvedAyah({ cardId: card.id, ref }); }).catch(() => { if (!cancelled) setResolvedAyah(null); });
     return () => { cancelled = true; };
   }, [card, getCardAyahRef]);
 
@@ -486,7 +496,9 @@ export function SRSReviewSession({
   }, [unarchiveCard]);
 
   const handleRate = useCallback((rating: SRSRating, customInterval?: number) => {
-    if (!card || !currentEntry) return;
+    if (!card || !currentEntry || !answerRevealed || ratingLock.current === currentEntry.order) return;
+    if (customInterval !== undefined && (!Number.isFinite(customInterval) || customInterval < 0)) return;
+    ratingLock.current = currentEntry.order;
     rateCard(card.id, rating, customInterval);
     const freshCard = useSRSStore.getState().cards.find(c => c.id === card.id);
     const nextReview = freshCard?.nextReview ?? 0;
@@ -523,19 +535,16 @@ export function SRSReviewSession({
         const generalSessionId = savedSession?.settings?.generalSessionId;
         if (generalSessionId) markGeneralSessionCompleted(generalSessionId);
       }
-      const activeTahfeezSession = useSessionsStore.getState().getActiveSession();
-      if (activeTahfeezSession?.type === 'tahfeez-review') {
-        markTahfeezSessionCompleted(activeTahfeezSession.id);
-      }
+      // Only the general session linked above may be completed.
       setTimeout(() => onFinish(), 100);
     }
 
-    setReviewedCount(c => c + 1);
+    setReviewedCount(c => c + (reviewedIds.has(card.id) ? 0 : 1));
     setReviewedIds(prev => new Set(prev).add(card.id));
     setRatingsMap(prev => { const m = new Map(prev); m.set(card.id, rating); return m; });
     setAnswerRevealed(false);
     setShowManualInterval(false);
-  }, [card, currentEntry, activeQueue, currentIdx, delayedQueue, rateCard, onFinish, sessionId, markTahfeezSessionCompleted, markGeneralSessionCompleted]);
+  }, [card, currentEntry, activeQueue, currentIdx, delayedQueue, rateCard, onFinish, sessionId, markGeneralSessionCompleted, answerRevealed, reviewedIds]);
 
   const finishReviewSession = useCallback(() => {
     persistSessionState();
@@ -561,6 +570,8 @@ export function SRSReviewSession({
     applyAnswerMode(availableAnswerModes[(ci + 1) % availableAnswerModes.length]);
   }, [answerMode, availableAnswerModes, applyAnswerMode]);
 
+  if (!initialized) return <div className="p-8 text-center font-arabic text-muted-foreground" role="status">جاري تجهيز بطاقات الجلسة…</div>;
+
   // Waiting state
   if (!card && delayedQueue.length > 0) {
     return (
@@ -584,7 +595,7 @@ export function SRSReviewSession({
   }
 
   const total = activeQueue.length;
-  const progress = totalSeen > 0 ? (reviewedIds.size / totalSeen) * 100 : 0;
+  const progress = totalSeen > 0 ? Math.min(100, (reviewedIds.size / totalSeen) * 100) : 0;
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden" dir="rtl">
