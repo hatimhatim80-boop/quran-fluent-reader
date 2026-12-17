@@ -17,16 +17,30 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install deps
-        run: npm install
+        run: npm ci
 
       - name: Test review session planning
         run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts
 
+      - name: Prepare OTA version before building
+        run: |
+          VERSION=$(date +'%Y.%m.%d.%H%M')
+          echo "VITE_OTA_BUNDLE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "{ \"version\": \"$VERSION\", \"url\": \"https://raw.githubusercontent.com/${{ github.repository }}/main/app.zip\" }" > public/updates/ota-manifest.json
+
       - name: Build project
         run: npm run build
+
+      - name: Install browser smoke-test runner
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install chromium
+
+      - name: Verify app startup and safe recovery
+        run: node scripts/smoke-startup.mjs
 
       - name: Create ZIP
         run: |
@@ -34,11 +48,6 @@ jobs:
           rm -f app.zip
           cd dist
           zip -r ../app.zip . -x 'updates/app.zip'
-
-      - name: Update version
-        run: |
-          VERSION=$(date +'%Y.%m.%d.%H%M')
-          echo "{ \"version\": \"$VERSION\", \"url\": \"https://raw.githubusercontent.com/${{ github.repository }}/main/app.zip\" }" > public/updates/ota-manifest.json
 
       - name: Commit files
         run: |

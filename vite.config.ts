@@ -18,6 +18,8 @@ export default defineConfig(({ mode }) => ({
     mode === "development" && componentTagger(),
     VitePWA({
       registerType: "autoUpdate",
+      injectRegister: null, // registered explicitly in main.tsx, web only
+
       includeAssets: ["favicon.ico", "data/**/*"],
       workbox: {
         // تحديث فوري: لا تنتظر إغلاق كل التبويبات

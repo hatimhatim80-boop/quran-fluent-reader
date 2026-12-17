@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { hardRefreshClean } from '@/utils/hardRefreshClean';
 import { RefreshCw, X } from 'lucide-react';
 
@@ -11,6 +12,7 @@ export function UpdateBanner() {
   const [cleaning, setCleaning] = useState(false);
 
   useEffect(() => {
+    if (Capacitor.isNativePlatform()) return;
     // إذا جاء المستخدم بعد إعادة تحميل النظيفة — لا نعرض البانر
     const url = new URL(window.location.href);
     if (url.searchParams.has('_nocache')) {
@@ -34,7 +36,7 @@ export function UpdateBanner() {
     // تحقق إذا كان هناك waiting SW فعلاً
     navigator.serviceWorker.getRegistration().then((reg) => {
       if (reg?.waiting) setShow(true);
-    });
+    }).catch(() => {});
 
     return () => {
       navigator.serviceWorker.removeEventListener('message', handleMessage);

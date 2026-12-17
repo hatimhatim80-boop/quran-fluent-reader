@@ -25,7 +25,9 @@ interface OTAManifest {
   notes?: string;
 }
 
-const OTA_MANIFEST_URL = "https://quran-fluent-reader.lovable.app/updates/ota-manifest.json";
+const OTA_MANIFEST_URL = "https://raw.githubusercontent.com/hatimhatim80-boop/quran-fluent-reader/main/public/updates/ota-manifest.json";
+const BUILTIN_VERSION = import.meta.env.VITE_OTA_BUNDLE_VERSION || "0";
+const OTA_PENDING_KEY = "ota_pending_version";
 const OTA_VERSION_KEY = "ota_current_version";
 
 function withCacheBust(url: string): string {
@@ -37,6 +39,15 @@ function withCacheBust(url: string): string {
     const sep = url.includes("?") ? "&" : "?";
     return `${url}${sep}t=${Date.now()}`;
   }
+}
+
+function compareVersions(a: string, b: string): number {
+  const first = a.split(".").map(Number), second = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(first.length, second.length); i++) {
+    const diff = (first[i] || 0) - (second[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }
 
 function explainStatus(status: number, url: string): string {
@@ -52,7 +63,7 @@ export function isNativeApp(): boolean {
 }
 
 export function getCurrentOTAVersion(): string {
-  return localStorage.getItem(OTA_VERSION_KEY) || "0";
+  try { return localStorage.getItem(OTA_VERSION_KEY) || BUILTIN_VERSION; } catch { return BUILTIN_VERSION; }
 }
 
 /**
@@ -63,7 +74,14 @@ export async function initOTA(): Promise<void> {
   if (!isNativeApp()) return;
   try {
     const { CapacitorUpdater } = await import("@capgo/capacitor-updater");
+    // Only the actually running bundle is marked installed; a failed set or rollback must not lie about the version.
     await CapacitorUpdater.notifyAppReady();
+    try {
+      const current = await CapacitorUpdater.current();
+      const version = current.bundle?.version;
+      localStorage.setItem(OTA_VERSION_KEY, version && version !== "builtin" ? version : BUILTIN_VERSION);
+      localStorage.removeItem(OTA_PENDING_KEY);
+    } catch { /* Storage may be unavailable, do not block opening. */ }
   } catch {
     // ignore
   }
@@ -107,7 +125,7 @@ export async function checkOTAUpdate(onProgress?: (p: OTAProgress) => void): Pro
     }
 
     const currentVersion = getCurrentOTAVersion();
-    if (manifest.version === currentVersion) {
+    if (manifest.version === currentVersion || (manifest.version.split(".").every(part => /^\d+$/.test(part)) && currentVersion.split(".").every(part => /^\d+$/.test(part)) && compareVersions(manifest.version, currentVersion) <= 0)) {
       report({ phase: "up-to-date", message: "لا يوجد تحديث جديد ✓" });
       return false;
     }
@@ -122,16 +140,15 @@ export async function checkOTAUpdate(onProgress?: (p: OTAProgress) => void): Pro
 
     // 3) Apply and reload
     report({ phase: "installing", message: "جارٍ تطبيق التحديث..." });
+    try { localStorage.setItem(OTA_PENDING_KEY, manifest.version); } catch {}
+    // set() switches the native bundle and performs its own reload. A second
+    // window.reload races that switch and can return a blank/mixed screen.
     await CapacitorUpdater.set(bundle);
-
-    localStorage.setItem(OTA_VERSION_KEY, manifest.version);
-
-    report({ phase: "done", message: `تم التحديث إلى ${manifest.version}!` });
-
-    setTimeout(() => window.location.reload(), 1200);
+    report({ phase: "done", message: `تم تنزيل التحديث ${manifest.version}، جارٍ إعادة فتح التطبيق` });
 
     return true;
   } catch (error: any) {
+    try { localStorage.removeItem(OTA_PENDING_KEY); } catch {}
     report({
       phase: "error",
       message: `فشل التحديث: ${error?.message || "خطأ غير معروف"}`,

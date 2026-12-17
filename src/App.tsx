@@ -23,8 +23,11 @@ const queryClient = new QueryClient();
 
 const App = () => {
   useEffect(() => {
-    initOTA();
-    requestAllNativePermissions();
+    const timer = window.setTimeout(() => {
+      void initOTA();
+      void requestAllNativePermissions().catch(error => console.warn("[startup] Native permissions unavailable", error));
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, []);
 
   return (

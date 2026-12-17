@@ -24,7 +24,48 @@
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root"><div dir="rtl" id="qfr-boot" style="font-family:system-ui,sans-serif;text-align:center;padding:25vh 24px;color:#4e453a">
+      <h2>حفظ وفهم القرآن</h2>
+      <p id="qfr-boot-message">جارٍ فتح التطبيق…</p>
+      <div id="qfr-recovery" hidden>
+        <p>تعذّر تحميل الواجهة. يمكنك إصلاح ملفات الواجهة دون حذف بيانات الحفظ.</p>
+        <button id="qfr-retry" style="padding:12px 20px;cursor:pointer">إصلاح الواجهة وإعادة الفتح</button>
+        <p id="qfr-error" style="font-size:12px;overflow-wrap:anywhere" dir="ltr"></p>
+      </div>
+    </div></div>
+    <script>
+      (function () {
+        function showRecovery(message) {
+          var panel = document.getElementById('qfr-recovery');
+          if (!panel) return;
+          panel.hidden = false;
+          document.getElementById('qfr-boot-message').textContent = 'تعذّر فتح التطبيق';
+          if (message) document.getElementById('qfr-error').textContent = String(message).slice(0, 500);
+        }
+        window.addEventListener('qfr-startup-error', function (e) { showRecovery(e.detail); });
+        window.addEventListener('error', function (e) {
+          if (document.getElementById('qfr-boot')) showRecovery(e.message || 'تعذّر تحميل ملف الواجهة');
+        }, true);
+        setTimeout(function () { if (document.getElementById('qfr-boot')) showRecovery(); }, 15000);
+        document.getElementById('qfr-retry').onclick = async function () {
+          this.disabled = true;
+          document.getElementById('qfr-boot-message').textContent = 'جارٍ إصلاح الواجهة…';
+          try {
+            if ('serviceWorker' in navigator) {
+              var regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map(function (r) { return r.unregister(); }));
+            }
+            if ('caches' in window) {
+              var keys = await caches.keys();
+              await Promise.all(keys.filter(function (k) { return k.indexOf('workbox-precache') === 0; }).map(function (k) { return caches.delete(k); }));
+            }
+          } catch (e) { console.warn(e); }
+          var url = new URL(window.location.href);
+          url.searchParams.set('_nocache', Date.now().toString());
+          window.location.replace(url.toString());
+        };
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

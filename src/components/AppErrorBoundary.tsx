@@ -36,7 +36,7 @@ export class AppErrorBoundary extends React.Component<{ children: React.ReactNod
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-center" dir="rtl">
+        <div data-qfr-render-error="true" className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-center" dir="rtl">
           <h2 className="text-xl font-arabic font-bold text-foreground mb-3">حدث خطأ غير متوقع</h2>
           <p className="text-sm text-muted-foreground mb-6 max-w-sm font-arabic">
             تعذّر عرض هذه الشاشة. يمكنك المحاولة مرة أخرى أو العودة للصفحة الرئيسية.
