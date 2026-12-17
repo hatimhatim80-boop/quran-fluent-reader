@@ -453,6 +453,33 @@ export function TahfeezQuizView({
   }, [quizSource, storedItems, autoBlankMode, blankCount, ayahCount, page.pageNumber, allWordTokens, ayahGroups, waqfCombinedModes, waqfDisplayMode, forceBlankedKeys, forceAyahIds, forceAyahIndices, reviewMode, hiddenAyatCount, hiddenWordsCount, distributionMode, distributionSeed, hiddenWordsMode, hiddenWordsPercentage, percentageScope, wordSequenceMode, wordBlankPosition, quizScope, ayahEntityMeta]);
   const blankedKeys = blankingComputation.keys;
 
+  // Forced ayahs are used by the memorization SRS review. Highlight only
+  // the adjacent ayahs, not other verses or the selected ayah itself.
+  const reviewContextKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (blankingComputation.generationPath !== 'forceAyahIds' &&
+        blankingComputation.generationPath !== 'forceAyahIndices') return keys;
+
+    const selectedIndices = new Set<number>();
+    ayahGroups.forEach((group, index) => {
+      if (group.some(token => blankedKeys.has(token.key))) selectedIndices.add(index);
+    });
+    selectedIndices.forEach(index => {
+      for (const neighbor of [index - 1, index + 1]) {
+        if (selectedIndices.has(neighbor)) continue;
+        ayahGroups[neighbor]?.forEach(token => keys.add(token.key));
+      }
+    });
+    return keys;
+  }, [ayahGroups, blankedKeys, blankingComputation.generationPath]);
+
+  // Avoid the configured reveal color, including during word-by-word reveal.
+  const reviewContextClass = ![revealedAyahColor, revealedColor].includes('blue')
+    ? 'text-sky-700 dark:text-sky-300 bg-sky-500/10'
+    : ![revealedAyahColor, revealedColor].includes('purple')
+      ? 'text-violet-700 dark:text-violet-300 bg-violet-500/10'
+      : 'text-orange-700 dark:text-orange-300 bg-orange-500/10';
+
   // Build set of keys whose ayah has been revealed (for ayah-level highlight)
   const revealedAyahKeySet = useMemo(() => {
     const keys = new Set<string>();
@@ -843,8 +870,10 @@ export function TahfeezQuizView({
               onClick={storeClickHandler} style={wordInline}>{t}</span>
           );
         } else {
+          const isReviewContext = reviewContextKeys.has(key);
           lineElements.push(
-            <span key={`${lineIdx}-${tokenIdx}`} className={`${storeMode ? 'tahfeez-store-target' : ''}${isStored ? ' tahfeez-stored' : ''}`}
+            <span key={`${lineIdx}-${tokenIdx}`} className={`${storeMode ? 'tahfeez-store-target' : ''}${isStored ? ' tahfeez-stored' : ''}${isReviewContext ? ` ${reviewContextClass}` : ''}`}
+              data-review-context-ayah={isReviewContext ? 'true' : undefined}
               onClick={storeClickHandler} style={storeMode ? { cursor: 'pointer' } : undefined}>{t}</span>
           );
         }
@@ -863,7 +892,7 @@ export function TahfeezQuizView({
     return isLines15 
       ? <div className="quran-lines-container">{elements}</div>
       : <div className="quran-page">{elements}</div>;
-  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg]);
+  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg, reviewContextKeys, reviewContextClass]);
 
 
   // Auto-scroll active blank into view — minimal scroll, only when needed
