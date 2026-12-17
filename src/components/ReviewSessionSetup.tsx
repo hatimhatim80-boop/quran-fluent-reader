@@ -7,7 +7,9 @@ import { SRSScopeSelector, SRSScope, scopeToPages } from './SRSScopeSelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { RotateCcw, Play, Clock, Trash2 } from 'lucide-react';
+import { RotateCcw, Play, Clock, Trash2, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { selectReviewCards, orderReviewCards, requestedReviewCount } from '@/utils/reviewSessionPlanning';
 
 interface ReviewSessionSetupProps {
   portal: 'ghareeb' | 'tahfeez';
@@ -24,6 +26,10 @@ interface ReviewSessionSetupProps {
   onAutoGenerateCards?: (pages: number[]) => number;
   resumeSessionId?: string | null;
   allowInlineResume?: boolean;
+  autoResume?: boolean;
+  sourceReady?: boolean;
+  isCardUsable?: (card: SRSCard) => boolean;
+  getMissingCardCount?: (pages: number[]) => number;
 }
 
 const SESSION_TYPE_OPTIONS: { value: SessionType; label: string; desc: string }[] = [
@@ -61,10 +67,29 @@ export function ReviewSessionSetup({
   onAutoGenerateCards,
   resumeSessionId,
   allowInlineResume = true,
+  autoResume = true,
+  sourceReady = true,
+  isCardUsable,
+  getMissingCardCount,
 }: ReviewSessionSetupProps) {
-  const { getDueCards, getCardsByPages, cards, getFlaggedCards, getArchivedCards } = useSRSStore();
-  const { getActiveSession, getRecentSessions, createSession, deleteSession, completeSession } = useReviewSessionStore();
+  const cards = useSRSStore(s => s.cards);
+  const { sessions: reviewSessions, createSession, deleteSession, completeSession } = useReviewSessionStore();
   const sessionsStore = useSessionsStore();
+  const storesReady = () => useSRSStore.persist.hasHydrated() && useReviewSessionStore.persist.hasHydrated() && useSessionsStore.persist.hasHydrated();
+  const [hydrated, setHydrated] = useState(storesReady);
+  const [loadSlow, setLoadSlow] = useState(false);
+  React.useEffect(() => { if (hydrated && sourceReady) { setLoadSlow(false); return; } const timer = setTimeout(() => setLoadSlow(true), 10000); return () => clearTimeout(timer); }, [hydrated, sourceReady]);
+  React.useEffect(() => {
+    const check = () => setHydrated(storesReady());
+    const unsubs = [useSRSStore.persist.onFinishHydration(check), useReviewSessionStore.persist.onFinishHydration(check), useSessionsStore.persist.onFinishHydration(check)];
+    check();
+    return () => unsubs.forEach(unsub => unsub());
+  }, []);
+  const ready = hydrated && sourceReady;
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState('');
+  const restoredId = React.useRef<string | null>(null);
+  const resumedId = React.useRef<string | null>(null);
 
   // Last-used setup preferences for THIS portal (restored on reopen)
   const prefsKey = `review-setup-prefs.${portal}`;
@@ -82,10 +107,11 @@ export function ReviewSessionSetup({
 
   // Persist setup preferences immediately on every change.
   React.useEffect(() => {
+    if (resumeSessionId) return;
     try {
       localStorage.setItem(prefsKey, JSON.stringify({ sessionType, order, archiveFilter, sessionSize }));
     } catch { /* ignore */ }
-  }, [prefsKey, sessionType, order, archiveFilter, sessionSize]);
+  }, [prefsKey, sessionType, order, archiveFilter, sessionSize, resumeSessionId]);
 
   const typeFilters = useMemo(() => {
     if (!cardTypeFilter) return undefined;
@@ -93,13 +119,12 @@ export function ReviewSessionSetup({
   }, [cardTypeFilter]);
 
   const getRequestedCount = useCallback((available: number) => {
-    if (sessionSize === 'all') return available;
-    return Math.min(parseInt(sessionSize, 10) || 1, available);
+    return requestedReviewCount(sessionSize, available);
   }, [sessionSize]);
 
   const scopePages = useMemo(
-    () => scopeToPages({ ...scope, from: scope.type === 'current-page' ? currentPage : scope.from }),
-    [scope, currentPage],
+    () => scopeToPages(scope),
+    [scope],
   );
 
   // When opened from the sessions page, this exact general/review pair is the
@@ -115,16 +140,22 @@ export function ReviewSessionSetup({
     if (!reviewId) return undefined;
     const candidate = useReviewSessionStore.getState().getSession(reviewId);
     return candidate?.portal === portal ? candidate : undefined;
-  }, [hostGeneralSession, portal]);
-  const activeSession = linkedReviewSession ?? getActiveSession(portal);
-  const recentSessions = useMemo(() => getRecentSessions(portal, 5), [portal, getRecentSessions]);
+  }, [hostGeneralSession, portal, reviewSessions]);
+  const recentSessions = useMemo(() => reviewSessions.filter(s => s.portal === portal).sort((a, b) => b.updatedAt - a.updatedAt), [portal, reviewSessions]);
+  const activeSession = linkedReviewSession ?? recentSessions.find(s => !s.completed);
 
   // Show the selected session's own values when its settings screen is opened.
   React.useEffect(() => {
-    if (!hostGeneralSession) return;
+    if (!ready || !hostGeneralSession || restoredId.current === hostGeneralSession.id) return;
+    restoredId.current = hostGeneralSession.id;
     setSessionName(linkedReviewSession?.name ?? hostGeneralSession.name);
     const saved = linkedReviewSession?.settings;
-    if (!saved) return;
+    if (!saved) {
+      const from = hostGeneralSession.startPage ?? currentPage;
+      const to = hostGeneralSession.endPage ?? from;
+      setScope({ type: 'page-range', from, to });
+      return;
+    }
     if (saved.sessionType) setSessionType(saved.sessionType);
     if (saved.order) setOrder(saved.order);
     if (saved.archiveFilter) setArchiveFilter(saved.archiveFilter);
@@ -137,164 +168,54 @@ export function ReviewSessionSetup({
       });
     }
     applyTahfeezSettings((saved.extra?.tahfeezSettings as never) || null);
-  }, [hostGeneralSession, linkedReviewSession, currentPage]);
+  }, [ready, hostGeneralSession, linkedReviewSession, currentPage]);
 
-  // Build card pool based on session type
-  const cardPool = useMemo(() => {
-    let pool: SRSCard[] = [];
-    const filterByType = (list: SRSCard[]) => {
-      if (!typeFilters) return list;
-      return list.filter(c => typeFilters.includes(c.type));
-    };
+  const filterConfig = useMemo(() => ({
+    sessionType, pageNumbers: scopePages, cardTypes: typeFilters, archiveFilter,
+    flaggedOnly: scope.type === 'flagged', isUsable: isCardUsable,
+  }), [sessionType, scopePages, typeFilters, archiveFilter, scope.type, isCardUsable]);
+  const cardPool = useMemo(() => ready ? selectReviewCards(cards, filterConfig) : [], [cards, filterConfig, ready]);
+  const availableCount = cardPool.length;
+  const canGenerate = ready && !!onAutoGenerateCards && !!scopePages?.length &&
+    ['due', 'new', 'mixed', 'scope'].includes(sessionType) && archiveFilter !== 'only';
+  const missingCount = canGenerate && getMissingCardCount && scopePages ? getMissingCardCount(scopePages) : 0;
+  const shouldGenerate = canGenerate && (availableCount === 0 ||
+    (portal === 'tahfeez' && sessionType !== 'due' && missingCount > 0));
+  const expectedCount = availableCount + (shouldGenerate ? missingCount : 0);
+  const maxCount = getRequestedCount(expectedCount);
+  const validSize = sessionSize === 'all' || (/^\d+$/.test(sessionSize) && Number.isSafeInteger(Number(sessionSize)) && Number(sessionSize) > 0);
+  const quickSizes = Array.from(new Set([10, 20, 50, 100, 200, expectedCount].filter(n => n > 0 && (expectedCount === 0 || n <= expectedCount)))).sort((a, b) => a - b);
+  const canStart = ready && validSize && (expectedCount > 0 || (shouldGenerate && !getMissingCardCount)) &&
+    (!resumeSessionId || !!hostGeneralSession);
 
-    switch (sessionType) {
-      case 'due':
-        pool = filterByType(
-          scopePages
-            ? getDueCards(undefined, undefined, scopePages)
-            : getDueCards()
-        );
-        break;
-      case 'new':
-        pool = filterByType(cards).filter(c =>
-          c.repetitions === 0 && !c.archived && !c.flagged
-        );
-        if (scopePages) {
-          const ps = new Set(scopePages);
-          pool = pool.filter(c => ps.has(c.page));
-        }
-        break;
-      case 'mixed': {
-        const due = filterByType(
-          scopePages ? getDueCards(undefined, undefined, scopePages) : getDueCards()
-        );
-        const newCards = filterByType(cards).filter(c =>
-          c.repetitions === 0 && !c.archived && !c.flagged
-        );
-        const dueSet = new Set(due.map(c => c.id));
-        pool = [...due, ...newCards.filter(c => !dueSet.has(c.id))];
-        if (scopePages) {
-          const ps = new Set(scopePages);
-          pool = pool.filter(c => ps.has(c.page));
-        }
-        break;
-      }
-      case 'flagged':
-        pool = filterByType(getFlaggedCards());
-        if (scopePages) {
-          const ps = new Set(scopePages);
-          pool = pool.filter(c => ps.has(c.page));
-        }
-        break;
-      case 'archived-only':
-        pool = filterByType(getArchivedCards());
-        if (scopePages) {
-          const ps = new Set(scopePages);
-          pool = pool.filter(c => ps.has(c.page));
-        }
-        break;
-      case 'scope':
-        if (scopePages) {
-          pool = filterByType(getCardsByPages(scopePages));
-        } else {
-          pool = filterByType(cards);
-        }
-        break;
-    }
-
-    // Apply archive filter (except for archive-specific types)
-    if (sessionType !== 'archived-only') {
-      if (archiveFilter === 'exclude') pool = pool.filter(c => !c.archived);
-      else if (archiveFilter === 'only') pool = pool.filter(c => c.archived);
-    }
-
-    return pool;
-  }, [sessionType, scopePages, cards, getDueCards, getFlaggedCards, getArchivedCards, getCardsByPages, typeFilters, archiveFilter]);
-
-  // Apply order
-  const applyOrder = useCallback((cardsToOrder: SRSCard[], mode: SessionOrder) => {
-    const pool = [...cardsToOrder];
-    switch (mode) {
-      case 'mushaf':
-        pool.sort((a, b) => a.page - b.page || a.id.localeCompare(b.id));
-        break;
-      case 'random':
-        for (let i = pool.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [pool[i], pool[j]] = [pool[j], pool[i]];
-        }
-        break;
-      case 'smart':
-      default:
-        pool.sort((a, b) => a.nextReview - b.nextReview);
-        break;
-    }
-    return pool;
-  }, []);
-
-  const orderedPool = useMemo(() => {
-    const pool = [...cardPool];
-    switch (order) {
-      case 'mushaf':
-        pool.sort((a, b) => a.page - b.page || a.id.localeCompare(b.id));
-        break;
-      case 'random':
-        for (let i = pool.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [pool[i], pool[j]] = [pool[j], pool[i]];
-        }
-        break;
-      case 'smart':
-      default:
-        pool.sort((a, b) => a.nextReview - b.nextReview);
-        break;
-    }
-    return pool;
-  }, [cardPool, order]);
-
-  const availableCount = orderedPool.length;
-  const maxCount = getRequestedCount(availableCount);
-  const quickSizes = Array.from(new Set([10, 20, 50, 100, 200, availableCount].filter(n => n > 0))).sort((a, b) => a - b);
-  const canAutoGenerateFromScope = Boolean(
-    onAutoGenerateCards &&
-    scopePages &&
-    scopePages.length > 0 &&
-    ['due', 'new', 'mixed', 'scope'].includes(sessionType)
-  );
-  const canStart = availableCount > 0 || canAutoGenerateFromScope;
-
-  const handleStart = useCallback(() => {
-    if (startingRef.current) return;
+  const handleStart = useCallback(async () => {
+    if (!canStart || startingRef.current) return;
+    if (linkedReviewSession && !linkedReviewSession.completed &&
+        !confirm('إعادة إعداد هذه الجلسة ستبدأ مراجعتها من جديد. هل تريد المتابعة؟ اختر استئناف للحفاظ على التقدم.')) return;
+    if (shouldGenerate && missingCount > 5000 && !confirm(`سيتم إنشاء ${formatArabicNumber(missingCount)} بطاقة. قد يستغرق ذلك بعض الوقت. هل تريد المتابعة؟`)) return;
     startingRef.current = true;
-    setTimeout(() => { startingRef.current = false; }, 1500);
-    let pool = orderedPool;
-
-    // Auto-generate if empty
-    if (pool.length === 0 && onAutoGenerateCards && scopePages && scopePages.length > 0) {
-      const added = onAutoGenerateCards(scopePages);
-      if (added > 0) {
-        // Re-fetch
-        const state = useSRSStore.getState();
-        const ps = new Set(scopePages);
-        // Freshly generated cards must follow the chosen order too.
-        pool = applyOrder(
-          typeFilters
-            ? state.cards.filter(c => typeFilters.includes(c.type) && ps.has(c.page))
-            : state.cards.filter(c => ps.has(c.page)),
-          order,
-        );
+    setStarting(true);
+    setStartError('');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    try {
+      let pool = selectReviewCards(useSRSStore.getState().cards, filterConfig);
+      if (shouldGenerate && onAutoGenerateCards && scopePages?.length) {
+        onAutoGenerateCards(scopePages);
+        pool = selectReviewCards(useSRSStore.getState().cards, filterConfig);
       }
-    }
-
-    if (pool.length === 0) return;
-
-    const effectiveMaxCount = getRequestedCount(pool.length);
-    if (effectiveMaxCount === 0) return;
+      if (!pool.length) {
+        setStartError('لا توجد بطاقات مطابقة لهذا النطاق والفلاتر. اختر نطاقاً أو نوعاً آخر.');
+        return;
+      }
+      pool = orderReviewCards(pool, order);
+      const effectiveMaxCount = getRequestedCount(pool.length);
+      if (effectiveMaxCount <= 0) { setStartError('أدخل عدداً صحيحاً أكبر من صفر.'); return; }
 
     const selected = pool.slice(0, effectiveMaxCount);
     const name = sessionName.trim() || `${portal === 'ghareeb' ? 'غريب' : 'تحفيظ'} — ${new Date().toLocaleDateString('ar-SA')}`;
 
     const firstPage = selected[0]?.page ?? currentPage;
+    const startPage = selected.reduce((min, c) => Math.min(min, c.page), firstPage);
     const lastPage = selected.reduce((max, c) => Math.max(max, c.page), firstPage);
 
     // Identity of this configuration: same portal + type + scope + exact card set.
@@ -320,6 +241,8 @@ export function ReviewSessionSetup({
         archivedInSession: [],
         suspendedIds: [],
         currentIdx: 0,
+        currentCardId: undefined,
+        queueOrderIds: undefined,
         ratingsMap: {},
         completed: false,
       });
@@ -331,6 +254,7 @@ export function ReviewSessionSetup({
         scopeFrom: (scope as any).from,
         scopeTo: (scope as any).to,
         sessionSize,
+        reviewLevel: portal === 'tahfeez' ? (typeFilters?.includes('tahfeez-word') ? 'word' : 'ayah') : undefined,
         extra: { tahfeezSettings: captureTahfeezSettings(), signature },
       });
       const genId = existing.settings?.generalSessionId ?? hostGeneralSession?.id;
@@ -338,7 +262,7 @@ export function ReviewSessionSetup({
         sessionsStore.updateSession(genId, {
           name,
           currentPage: firstPage,
-          startPage: firstPage,
+          startPage,
           endPage: lastPage,
           progress: 0,
           status: 'active',
@@ -357,7 +281,7 @@ export function ReviewSessionSetup({
     const generalSessionId = hostGeneralSession?.id ?? sessionsStore.createSession(
       name,
       portal === 'ghareeb' ? 'ghareeb-review' : 'tahfeez-review',
-      firstPage,
+      startPage,
       lastPage,
     );
     // A brand-new session stores its OWN full settings snapshot; it never
@@ -377,12 +301,16 @@ export function ReviewSessionSetup({
         scopeFrom: (scope as any).from,
         scopeTo: (scope as any).to,
         sessionSize,
+        reviewLevel: portal === 'tahfeez' ? (typeFilters?.includes('tahfeez-word') ? 'word' : 'ayah') : undefined,
         extra: { tahfeezSettings: captureTahfeezSettings(), signature },
       },
     });
     if (generalSessionId) {
       sessionsStore.updateSession(generalSessionId, {
         currentPage: firstPage,
+        startPage,
+        endPage: lastPage,
+        status: 'active',
         progress: 0,
         quizSettings: { reviewSessionId: sessionId, scopeLabel: scope.type, cardCount: selected.length },
       });
@@ -390,10 +318,18 @@ export function ReviewSessionSetup({
     }
 
     onStartSession(selected, sessionId, name);
-  }, [orderedPool, applyOrder, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession]);
+    } catch (error) {
+      console.error('[review-setup] Failed to start session', error);
+      setStartError('تعذّر إنشاء الجلسة. لم يتم حذف بطاقاتك؛ حاول مجدداً.');
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }, [canStart, filterConfig, shouldGenerate, missingCount, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession]);
 
 
   const handleResume = useCallback((session: ReviewSessionMeta) => {
+    if (!ready || startingRef.current) return;
     // Restore this session's own setup settings before entering it.
     const st = session.settings || {};
     if (st.sessionType) setSessionType(st.sessionType);
@@ -403,31 +339,47 @@ export function ReviewSessionSetup({
     applyTahfeezSettings((st.extra?.tahfeezSettings as never) || null);
 
     const state = useSRSStore.getState();
-    const sessionCards = session.cardIds
-      .map(id => state.cards.find(c => c.id === id))
-      .filter((c): c is SRSCard => !!c);
+    const byId = new Map(state.cards.map(card => [card.id, card]));
+    const sessionCards = [...new Set(session.cardIds)]
+      .map(id => byId.get(id))
+      .filter((c): c is SRSCard => !!c && (!isCardUsable || isCardUsable(c)));
 
     if (sessionCards.length === 0) {
-      completeSession(session.id);
+      setStartError('تعذّر استئناف الجلسة لأن بطاقاتها غير متاحة. بيانات الجلسة محفوظة.');
       return;
     }
-
+    if (sessionCards.length < session.cardIds.length) {
+      toast.warning(`بعض البطاقات غير متاحة؛ ستستأنف الجلسة بالبطاقات الصالحة (${sessionCards.length}).`);
+    }
+    const generalId = session.settings?.generalSessionId;
+    if (generalId && sessionsStore.getSession(generalId)) {
+      sessionsStore.setActiveSession(generalId);
+      sessionsStore.markSessionResumed(generalId);
+    }
     onStartSession(sessionCards, session.id, session.name);
-  }, [completeSession, onStartSession]);
+  }, [ready, isCardUsable, onStartSession, sessionsStore]);
 
   React.useEffect(() => {
-    if (!resumeSessionId) return;
+    if (!ready || !autoResume || !resumeSessionId || resumedId.current === resumeSessionId) return;
     const generalSession = sessionsStore.getSession(resumeSessionId);
     const reviewSessionId = String(generalSession?.quizSettings?.reviewSessionId || '');
     if (!reviewSessionId) return;
     const reviewSession = useReviewSessionStore.getState().getSession(reviewSessionId);
-    if (reviewSession && reviewSession.portal === portal && !reviewSession.completed) handleResume(reviewSession);
-  }, [resumeSessionId, portal, handleResume, sessionsStore]);
+    if (reviewSession && reviewSession.portal === portal && !reviewSession.completed) {
+      resumedId.current = resumeSessionId;
+      handleResume(reviewSession);
+    }
+  }, [ready, autoResume, resumeSessionId, portal, handleResume, sessionsStore, reviewSessions]);
+
+  if (!ready) return <div className="p-8 text-center font-arabic text-sm text-muted-foreground space-y-3" role="status"><Loader2 className="w-5 h-5 animate-spin mx-auto" /> <p>جاري تحميل بيانات المراجعة المحفوظة…</p>{loadSlow && <><p>تأخر تحميل البيانات. لن يتم إنشاء جلسة قبل اكتمال التحميل.</p><Button variant="outline" onClick={() => { setLoadSlow(false); window.location.reload(); }}>إعادة التحميل</Button></>}</div>;
 
   return (
     <div className="p-4 space-y-4 font-arabic" dir="rtl">
+      <h2 className="font-bold text-lg">{linkedReviewSession ? 'إعدادات جلسة المراجعة' : 'إنشاء جلسة مراجعة'}</h2>
+      {resumeSessionId && !hostGeneralSession && <p role="alert" className="text-sm text-destructive">لم يتم العثور على الجلسة المطلوبة. ارجع إلى قائمة الجلسات واختر جلسة صالحة.</p>}
+      {startError && <p role="alert" className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">{startError}</p>
       {/* Resume active session */}
-      {allowInlineResume && activeSession && !activeSession.completed && (
+      {(allowInlineResume || linkedReviewSession) && activeSession && !activeSession.completed && (
         <div className="bg-primary/5 border-2 border-primary/30 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-sm text-primary">جلسة نشطة</h3>
@@ -441,7 +393,7 @@ export function ReviewSessionSetup({
             <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
               <div
                 className="h-full bg-primary rounded-full"
-                style={{ width: `${(activeSession.reviewedIds.length / activeSession.cardIds.length) * 100}%` }}
+                style={{ width: `${Math.min(100, activeSession.reviewedIds.length / Math.max(1, activeSession.cardIds.length) * 100)}%` }}
               />
             </div>
           </div>
@@ -453,7 +405,7 @@ export function ReviewSessionSetup({
               variant="outline"
               size="sm"
               className="font-arabic text-xs"
-              onClick={() => completeSession(activeSession.id)}
+              onClick={() => { if (confirm('إنهاء هذه الجلسة؟ ستبقى نتائج المراجعة محفوظة.')) { completeSession(activeSession.id); const id = activeSession.settings?.generalSessionId; if (id) sessionsStore.markSessionCompleted(id); } }}
             >
               إنهاء
             </Button>
@@ -488,7 +440,8 @@ export function ReviewSessionSetup({
 
       {/* Scope */}
       <div className="bg-card border border-border rounded-lg p-3">
-        <SRSScopeSelector scope={scope} onChange={setScope} currentPage={currentPage} showFlagged />
+        <SRSScopeSelector scope={scope} onChange={next => { setScope(next); if (next.type === 'flagged') setSessionType('flagged'); }} currentPage={currentPage} showFlagged />
+          {['surah', 'hizb', 'juz'].includes(scope.type) && <p className="text-xs text-muted-foreground mt-2">يُحسب هذا النطاق بحسب صفحات المصحف، بما فيها الصفحات المشتركة.</p>}
       </div>
 
       {/* Archive filter */}
@@ -546,10 +499,13 @@ export function ReviewSessionSetup({
           </div>
           <div className="bg-muted/40 border border-border rounded-lg p-3 text-center">
             <p className="text-3xl font-bold text-foreground leading-none">{formatArabicNumber(availableCount)}</p>
-            <p className="text-[10px] text-muted-foreground mt-1">المتاح</p>
+            <p className="text-xs text-muted-foreground mt-1">المتاح حالياً</p>
           </div>
         </div>
 
+        {shouldGenerate && missingCount > 0 && <p className="text-xs text-primary bg-primary/5 rounded-lg p-2">ستُضاف {formatArabicNumber(missingCount)} بطاقة جديدة من النطاق المحدد ثم يُطبّق العدد والترتيب والفلاتر.</p>}
+        {expectedCount === 0 && !shouldGenerate && <div className="space-y-2"><p className="text-xs text-muted-foreground">لا توجد بطاقات تطابق هذا الاختيار. غيّر النطاق أو نوع الجلسة.</p>{portal === 'tahfeez' && scope.type === 'all-due' && <Button variant="outline" size="sm" className="w-full" onClick={() => { setScope({ type: 'current-page', from: currentPage, to: currentPage }); setSessionType('scope'); setArchiveFilter('exclude'); }}>مراجعة الصفحة الحالية</Button>}</div>}
+        {!validSize && <p className="text-xs text-destructive">أدخل عدداً صحيحاً أكبر من صفر.</p>}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm">عدد البطاقات</span>
@@ -568,7 +524,7 @@ export function ReviewSessionSetup({
             inputMode="numeric"
             value={sessionSize === 'all' ? '' : sessionSize}
             onChange={(e) => setSessionSize(e.target.value === '' ? 'all' : e.target.value)}
-            placeholder={availableCount > 0 ? `حتى ${formatArabicNumber(availableCount)}` : '0'}
+            placeholder={expectedCount > 0 ? `حتى ${formatArabicNumber(expectedCount)}` : '0'}
             className="h-12 text-center text-2xl font-bold font-arabic"
           />
           <div className="flex flex-wrap gap-2">
@@ -588,13 +544,13 @@ export function ReviewSessionSetup({
 
         <Button
           onClick={handleStart}
-          disabled={!canStart}
+          disabled={!canStart || starting}
           className="w-full gap-2 font-arabic"
           size="lg"
         >
-          <RotateCcw className="w-4 h-4" />
-          {availableCount === 0 && canAutoGenerateFromScope
-            ? 'إنشاء الجلسة وبدء المراجعة'
+          {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+          {starting ? 'جاري تجهيز الجلسة…' : linkedReviewSession ? `إعادة إعداد الجلسة (${formatArabicNumber(maxCount)})` : shouldGenerate
+            ? `إنشاء البطاقات وبدء المراجعة (${formatArabicNumber(maxCount)})`
             : `بدء المراجعة (${formatArabicNumber(maxCount)})`}
         </Button>
       </div>
@@ -615,7 +571,7 @@ export function ReviewSessionSetup({
                 <span className="text-[10px] text-muted-foreground">
                   <Clock className="w-3 h-3 inline" /> {new Date(s.updatedAt).toLocaleDateString('ar-SA')}
                 </span>
-                <button onClick={() => deleteSession(s.id)} className="p-1 hover:bg-accent rounded">
+                <button onClick={() => { if (confirm('حذف سجل هذه الجلسة؟')) deleteSession(s.id); }} className="p-1 hover:bg-accent rounded">
                   <Trash2 className="w-3 h-3 text-muted-foreground" />
                 </button>
               </div>
