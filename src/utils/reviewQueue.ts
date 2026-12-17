@@ -24,12 +24,14 @@ export function removeQueueEntry(
   return queue.filter((entry) => entry.card.id !== cardId);
 }
 
-export function partitionSessionCards(cards: SRSCard[], now = Date.now()) {
+export function partitionSessionCards(cards: SRSCard[], now = Date.now(), reviewedInSession?: ReadonlySet<string>) {
   const activeQueue: ReviewQueueEntry[] = [];
   const delayedQueue: ReviewQueueEntry[] = [];
 
   cards.forEach((card, order) => {
-    const dueAt = Number.isFinite(card.nextReview) ? card.nextReview : now;
+    // Cards intentionally selected for a new memorization session are available
+    // immediately. Only already-rated cards retain their delayed return time.
+    const dueAt = reviewedInSession && !reviewedInSession.has(card.id) ? now : Number.isFinite(card.nextReview) ? card.nextReview : now;
     const entry: ReviewQueueEntry = { card, dueAt, order };
     if (dueAt <= now) activeQueue.push(entry);
     else delayedQueue.push(entry);
