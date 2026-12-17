@@ -280,7 +280,11 @@ export const useSessionsStore = create<SessionsState>()(
         // Guard against accidental duplicates (double-tap / double mount):
         // an identical session created moments ago is reused instead of cloned.
         const recentDuplicate = get().sessions.find(
-          s => s.name === name && s.type === type && !s.archived && Date.now() - s.createdAt < 15000
+          s => s.name === name && s.type === type && !s.archived && s.status !== 'completed' &&
+            s.startPage === startPage && s.endPage === endPage && s.groupId === groupId &&
+            // A linked review is a real session, not an unconfigured double-tap duplicate.
+            !((type === 'tahfeez-review' || type === 'ghareeb-review') && s.quizSettings?.reviewSessionId) &&
+            Date.now() - s.createdAt < 15000
         );
         if (recentDuplicate) {
           set({ activeSessionId: recentDuplicate.id });
