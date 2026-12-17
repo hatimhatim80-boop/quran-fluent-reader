@@ -375,7 +375,7 @@ export function ReviewSessionSetup({
       <h2 className="font-bold text-lg">{linkedReviewSession ? 'إعدادات جلسة المراجعة' : 'إنشاء جلسة مراجعة'}</h2>
       {hostGeneralSession?.quizSettings?.reviewSessionId && !linkedReviewSession && <p role="alert" className="text-sm text-muted-foreground">تعذر ربط سجل المراجعة القديم بهذه الجلسة. يمكنك إعدادها من جديد دون تعديل جلسة أخرى.</p>}
       {resumeSessionId && !hostGeneralSession && <p role="alert" className="text-sm text-destructive">لم يتم العثور على الجلسة المطلوبة. ارجع إلى قائمة الجلسات واختر جلسة صالحة.</p>}
-      {startError && <p role="alert" className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">{startError}</p>
+      {startError && <p role="alert" className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">{startError}</p>}
       {/* Resume active session */}
       {(allowInlineResume || linkedReviewSession) && activeSession && !activeSession.completed && (
         <div className="bg-primary/5 border-2 border-primary/30 rounded-xl p-4 space-y-3">
