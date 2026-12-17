@@ -8,7 +8,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Every CI build must be distinguishable from an older APK on the phone.
-        versionCode (System.getenv("GITHUB_RUN_NUMBER") ?: "2").toInteger()
+        versionCode = Integer.parseInt(System.getenv("QFR_VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "2")
         versionName System.getenv("APP_VERSION_NAME") ?: "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -18,6 +18,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (System.getenv('QFR_RECOVERY_COPY') == '1') {
+                applicationIdSuffix '.recovery'
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

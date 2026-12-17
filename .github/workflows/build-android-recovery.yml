@@ -1,0 +1,83 @@
+name: Build safe Quran Fluent Reader recovery packages
+on:
+  push:
+    branches:
+      - apk-recovery-20261217
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      QFR_VERSION_CODE: "2026121702"
+      APP_VERSION_NAME: "2026.12.17.1733"
+      VITE_OTA_BUNDLE_VERSION: "2026.12.17.1733"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)
+          test -x "$SDKMANAGER"
+          (set +o pipefail; yes | "$SDKMANAGER" --licenses >/dev/null)
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - run: npm ci
+      - name: Run regression tests
+        run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts
+      - name: Build web bundle
+        run: |
+          npm run build
+          rm -f dist/updates/app.zip
+      - name: Check opening and recovery
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install chromium
+          node scripts/smoke-startup.mjs
+      - name: Sync native app
+        run: |
+          npx cap sync android
+          grep -q NoorSpeechPlugin android/app/src/main/java/app/lovable/p9444b7b6261c4f408a4fa03f717ae338/MainActivity.java
+      - name: Build original application (unsigned for the original key)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+      - name: Build an independent temporary recovery copy
+        working-directory: android
+        run: |
+          sed -i 's/>quran-fluent-reader</>Quran Fluent Reader (Recovery)</g' app/src/main/res/values/strings.xml
+          QFR_RECOVERY_COPY=1 ./gradlew --no-daemon assembleDebug
+      - name: Verify distinct package names and higher version code
+        run: |
+          set -eu
+          mkdir -p release-output
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk release-output/quran-fluent-reader-original-key-required-unsigned.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-output/quran-fluent-reader-recovery-2026.12.17.apk
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          SIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$AAPT" dump badging release-output/quran-fluent-reader-original-key-required-unsigned.apk > original-badging.txt
+          "$AAPT" dump badging release-output/quran-fluent-reader-recovery-2026.12.17.apk > recovery-badging.txt
+          cat original-badging.txt recovery-badging.txt
+          grep -F "package: name='app.lovable.p9444b7b6261c4f408a4fa03f717ae338' versionCode='2026121702'" original-badging.txt
+          grep -F "package: name='app.lovable.p9444b7b6261c4f408a4fa03f717ae338.recovery' versionCode='2026121702'" recovery-badging.txt
+          grep -F "application-label:'Quran Fluent Reader (Recovery)'" recovery-badging.txt
+          "$SIGNER" verify --verbose --print-certs release-output/quran-fluent-reader-recovery-2026.12.17.apk
+          (cd release-output && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quran-fluent-reader-recovery
+          path: release-output/
+          if-no-files-found: error
+      - name: Publish individually labeled files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create android-recovery-2026.12.17 release-output/* --target "$GITHUB_SHA" --prerelease --title "Quran Fluent Reader — recovery 2026.12.17" --notes "Recovery APK: separate installation with a different Android package and independent data; it will not overwrite the old app. Temporary debug signing. Original-key-required APK: unsigned, NOT directly installable; sign it with the original installation's private key to upgrade without losing data. The original package name remains unchanged, version code 2026121702. Includes app startup recovery from main."
