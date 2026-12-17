@@ -353,6 +353,7 @@ export default function Sessions() {
     const start = parseInt(newStartPage) || 1;
     const end = newEndPage ? parseInt(newEndPage) || undefined : undefined;
     if (newType === 'tahfeez-review') {
+      if (!useSessionsStore.persist.hasHydrated()) { toast.info('انتظر اكتمال تحميل الجلسات المحفوظة.'); return; }
       const from = Number(newStartPage), to = newEndPage ? Number(newEndPage) : from;
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > 604 || to < from) {
         toast.error('حدد نطاق صفحات صحيحاً من 1 إلى 604، وتأكد أن النهاية لا تسبق البداية.');
