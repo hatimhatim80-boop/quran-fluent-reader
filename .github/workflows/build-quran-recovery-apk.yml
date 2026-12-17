@@ -1,0 +1,76 @@
+name: Build installable Quran Fluent Reader APK
+on:
+  push:
+    branches:
+      - apk-recovery-20261217-1733
+permissions:
+  contents: write
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Use hosted Android SDK and install required packages
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)
+          test -x "$SDKMANAGER"
+          (set +o pipefail; yes | "$SDKMANAGER" --licenses >/dev/null)
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Install locked JavaScript dependencies
+        run: npm ci
+      - name: Run memorization regression tests
+        run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts
+      - name: Build web bundle
+        run: |
+          VITE_OTA_BUNDLE_VERSION=2026.12.17.1733 npm run build
+          rm -f dist/updates/app.zip
+      - name: Sync Android project
+        run: |
+          npx cap sync android
+          test -f android/app/src/main/java/app/lovable/p9444b7b6261c4f408a4fa03f717ae338/NoorSpeechPlugin.java
+          grep -q "NoorSpeechPlugin" android/app/src/main/java/app/lovable/p9444b7b6261c4f408a4fa03f717ae338/MainActivity.java
+      - name: Assemble signed installable APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          QFR_VERSION_CODE=20261217 APP_VERSION_NAME=2026.12.17.1733 ./gradlew --no-daemon assembleDebug --stacktrace
+      - name: Verify APK and signature
+        run: |
+          mkdir -p release-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-output/quran-fluent-reader-2026.12.17.1733.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs release-output/quran-fluent-reader-2026.12.17.1733.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging release-output/quran-fluent-reader-2026.12.17.1733.apk | head -n 15
+          sha256sum release-output/*.apk | tee release-output/SHA256SUMS.txt
+          ls -lh release-output
+      - name: Store APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quran-fluent-reader-2026.12.17.1733
+          path: release-output/
+          if-no-files-found: error
+      - name: Enable hardware acceleration
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - name: Verify cold launch on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/android-smoke.sh release-output/quran-fluent-reader-2026.12.17.1733.apk
+      - name: Publish downloadable APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create android-2026.12.17.1733 release-output/* --target "$GITHUB_SHA" --title "Quran Fluent Reader Android 2026.12.17.1733" --notes "Installable debug-signed Android APK, including safe startup and interrupted-update recovery. Existing installations signed with a different key may not accept an in-place upgrade." --prerelease
