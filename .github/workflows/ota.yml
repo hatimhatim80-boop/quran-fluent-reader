@@ -27,8 +27,10 @@ jobs:
 
       - name: Create ZIP
         run: |
+          # Always create a fresh archive, not an update of the previous ZIP.
+          rm -f app.zip
           cd dist
-          zip -r ../app.zip .
+          zip -r ../app.zip . -x 'updates/app.zip'
 
       - name: Update version
         run: |
