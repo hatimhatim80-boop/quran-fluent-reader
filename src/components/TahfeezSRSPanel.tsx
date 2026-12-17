@@ -81,7 +81,15 @@ interface TahfeezSRSPanelProps {
 
 export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, onNavigateToPage, renderPageWithBlanks, resumeSessionId }: TahfeezSRSPanelProps) {
   const showHiddenWordsPreview = useTahfeezStore((s) => s.showHiddenWordsPreview);
-  const { addCard, hasCard, cards, exportData, importData, clearAll } = useSRSStore();
+  const { addCards, cards, exportData, importData } = useSRSStore();
+  const [cardsReady, setCardsReady] = useState(useSRSStore.persist.hasHydrated());
+  useEffect(() => {
+    const unsub = useSRSStore.persist.onFinishHydration(() => setCardsReady(true));
+    setCardsReady(useSRSStore.persist.hasHydrated());
+    return unsub;
+  }, []);
+  const [resumeSuppressed, setResumeSuppressed] = useState(false);
+  useEffect(() => { setResumeSuppressed(false); }, [resumeSessionId]);
 
   const [sessionMode, setSessionMode] = useState<'setup' | 'review'>('setup');
   const [sessionCards, setSessionCards] = useState<SRSCard[]>([]);
@@ -100,79 +108,105 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
   const srsType = reviewLevel === 'ayah' ? 'tahfeez-ayah' as const : 'tahfeez-word' as const;
   const totalCards = cards.filter(c => c.type === srsType).length;
 
-  // Migration effect
-  React.useEffect(() => {
-    const needsMigration = cards.some(card => {
-      if (card.type === 'tahfeez-ayah') {
-        if (typeof card.meta?.ayahIndex !== 'number') return true;
-        const sid = card.meta?.ayahStableId;
-        if (typeof sid !== 'string') return true;
-        if (sid.split('_').length > 3) return true;
-      }
-      return false;
-    });
-    if (!needsMigration) return;
+  const pageMap = useMemo(() => new Map(allPages.map(p => [p.pageNumber, p])), [allPages]);
+  const parsedPages = useMemo(() => {
+    const cache = new Map<number, { ayahs: WordToken[][]; words: WordToken[] }>();
+    return (page: number) => {
+      const cached = cache.get(page);
+      if (cached) return cached;
+      const pd = pageMap.get(page);
+      if (!pd) return undefined;
+      const entry = { ayahs: extractPageAyahGroups(pd.text, page), words: extractPageWords(pd.text, page) };
+      cache.set(page, entry);
+      return entry;
+    };
+  }, [pageMap]);
+
+  // Repair only cards whose exact verse can be identified. Preserve IDs and all
+  // existing review history; do not expand an ambiguous legacy card into a page.
+  useEffect(() => {
+    if (!cardsReady || pageMap.size === 0) return;
     useSRSStore.setState(state => {
-      const existingIds = new Set(state.cards.map(c => c.id));
-      const migrated: SRSCard[] = []; const nextCards: SRSCard[] = []; let changed = false;
-      state.cards.forEach(card => {
-        const sid = card.meta?.ayahStableId;
-        const isLegacy = card.type === 'tahfeez-ayah' && (typeof card.meta?.ayahIndex !== 'number' || typeof sid !== 'string' || (typeof sid === 'string' && sid.split('_').length > 3));
-        if (!isLegacy) { nextCards.push(card); return; }
-        const pd = allPages.find(p => p.pageNumber === card.page);
-        const groups = pd ? extractPageAyahGroups(pd.text, card.page) : [];
-        if (groups.length === 0) { nextCards.push(card); return; }
+      let changed = false;
+      const next = state.cards.map(card => {
+        if (card.type !== 'tahfeez-ayah') return card;
+        const stable = String(card.meta?.ayahStableId ?? card.contentKey ?? '');
+        const match = stable.match(/^ayah_(\d+)_(\d+)$/);
+        const index = typeof card.meta?.ayahIndex === 'number' && Number.isInteger(card.meta.ayahIndex)
+          ? Number(card.meta.ayahIndex)
+          : match && Number(match[1]) === card.page ? Number(match[2]) : -1;
+        const group = parsedPages(card.page)?.ayahs[index];
+        if (!group?.length || (match && (Number(match[1]) !== card.page || Number(match[2]) !== index))) return card;
+        const stableId = buildAyahStableId(card.page, index);
+        if (card.meta?.ayahIndex === index && card.meta?.ayahStableId === stableId && card.contentKey === stableId) return card;
         changed = true;
-        groups.forEach((group, idx) => {
-          const id = `tahfeez_ayah_${card.page}_${idx}`;
-          if (existingIds.has(id)) return; existingIds.add(id);
-          migrated.push({ ...card, id, contentKey: `ayah_${card.page}_${idx}`, label: `ص${card.page} — آية ${idx + 1}`, meta: { ...card.meta, ayahIndex: idx, wordCount: group.length, ayahStableId: buildAyahStableId(card.page, idx) } });
-        });
+        return { ...card, contentKey: stableId, meta: { ...card.meta, ayahIndex: index, wordCount: group.length, ayahStableId: stableId } };
       });
-      return changed ? { cards: [...nextCards, ...migrated] } : state;
+      return changed ? { cards: next } : state;
     });
-  }, [cards, allPages]);
+  }, [cardsReady, cards, pageMap, parsedPages]);
 
-  const generateAyahCards = useCallback((pg: number, pgData: QuranPage) => {
-    const groups = extractPageAyahGroups(pgData.text, pg); let added = 0;
-    groups.forEach((group, idx) => {
-      const id = `tahfeez_ayah_${pg}_${idx}`;
-      if (hasCard(id)) return;
-      addCard({ id, type: 'tahfeez-ayah', page: pg, contentKey: `ayah_${pg}_${idx}`, label: `ص${pg} — آية ${idx + 1}`, meta: { ayahIndex: idx, wordCount: group.length, ayahStableId: buildAyahStableId(pg, idx) } });
-      added++;
-    });
-    return added;
-  }, [addCard, hasCard]);
-
-  const generateWordCards = useCallback((pg: number, pgData: QuranPage) => {
-    const tokens = extractPageWords(pgData.text, pg); let added = 0;
-    tokens.forEach(tok => {
-      const id = `tahfeez_word_${pg}_${tok.key}`;
-      if (!hasCard(id)) {
-        addCard({ id, type: 'tahfeez-word', page: pg, contentKey: tok.key, label: `ص${pg} — كلمة مراجعة`, meta: { wordText: tok.text, lineIdx: tok.lineIdx, tokenIdx: tok.tokenIdx, reviewItemId: `word_${pg}_${tok.key}` } });
-        added++;
-      }
-    });
-    return added;
-  }, [addCard, hasCard]);
-
-  const addCurrentPage = useCallback(() => {
-    if (!pageData) return;
-    const added = reviewLevel === 'ayah' ? generateAyahCards(currentPage, pageData) : generateWordCards(currentPage, pageData);
-    if (added > 0) toast.success(`تمت إضافة ${formatArabicNumber(added)} ${reviewLevel === 'ayah' ? 'آية' : 'كلمة'}`);
-    else toast.info('مضافة بالفعل');
-  }, [pageData, currentPage, reviewLevel, generateAyahCards, generateWordCards]);
+  const isCardUsable = useCallback((card: SRSCard) => {
+    const data = parsedPages(card.page);
+    if (!data) return false;
+    if (card.type === 'tahfeez-ayah') {
+      const index = card.meta?.ayahIndex;
+      return typeof index === 'number' && Number.isInteger(index) && !!data.ayahs[index]?.length
+        && card.meta?.ayahStableId === buildAyahStableId(card.page, index);
+    }
+    if (card.type === 'tahfeez-word') {
+      return data.words.some(word => word.key === card.contentKey &&
+        (!card.meta?.wordText || normalizeArabic(word.text, 'aggressive') === normalizeArabic(String(card.meta.wordText), 'aggressive')));
+    }
+    return false;
+  }, [parsedPages]);
 
   const handleAutoGenerate = useCallback((pages: number[]) => {
-    let added = 0;
-    for (const pg of pages) {
-      const pd = allPages.find(p => p.pageNumber === pg); if (!pd) continue;
-      added += reviewLevel === 'ayah' ? generateAyahCards(pg, pd) : generateWordCards(pg, pd);
+    if (!cardsReady) return 0;
+    const known = new Set(useSRSStore.getState().cards.map(c => `${c.type}:${c.page}:${c.contentKey}`));
+    const candidates: Parameters<typeof addCards>[0] = [];
+    for (const pg of new Set(pages)) {
+      const parsed = parsedPages(pg);
+      if (!parsed) continue;
+      if (reviewLevel === 'ayah') {
+        parsed.ayahs.forEach((group, idx) => {
+          const contentKey = buildAyahStableId(pg, idx);
+          if (known.has(`tahfeez-ayah:${pg}:${contentKey}`)) return;
+          candidates.push({ id: `tahfeez_ayah_${pg}_${idx}`, type: 'tahfeez-ayah', page: pg, contentKey,
+            label: `ص${pg} — آية ${idx + 1}`, meta: { ayahIndex: idx, wordCount: group.length, ayahStableId: contentKey } });
+        });
+      } else {
+        parsed.words.forEach(tok => {
+          if (known.has(`tahfeez-word:${pg}:${tok.key}`)) return;
+          candidates.push({ id: `tahfeez_word_${pg}_${tok.key}`, type: 'tahfeez-word', page: pg, contentKey: tok.key,
+            label: `ص${pg} — كلمة مراجعة`, meta: { wordText: tok.text, lineIdx: tok.lineIdx, tokenIdx: tok.tokenIdx, reviewItemId: `word_${pg}_${tok.key}` } });
+        });
+      }
     }
-    return added;
-  }, [allPages, reviewLevel, generateAyahCards, generateWordCards]);
+    return addCards(candidates);
+  }, [cardsReady, parsedPages, reviewLevel, addCards]);
+
+  const getMissingCardCount = useCallback((pages: number[]) => {
+    const known = new Set(cards.filter(c => c.type === srsType).map(c => `${c.page}:${c.contentKey}`));
+    let missing = 0;
+    for (const pg of new Set(pages)) {
+      const parsed = parsedPages(pg);
+      if (!parsed) continue;
+      const keys = reviewLevel === 'ayah' ? parsed.ayahs.map((_, idx) => buildAyahStableId(pg, idx)) : parsed.words.map(w => w.key);
+      for (const key of keys) if (!known.has(`${pg}:${key}`)) missing++;
+    }
+    return missing;
+  }, [cards, srsType, parsedPages, reviewLevel]);
+
+  const addCurrentPage = useCallback(() => {
+    if (!pageData || !cardsReady) return;
+    const added = handleAutoGenerate([currentPage]);
+    if (added > 0) toast.success(`تمت إضافة ${formatArabicNumber(added)} ${reviewLevel === 'ayah' ? 'آية' : 'كلمة'}`);
+    else toast.info('لا توجد بطاقات جديدة لإضافتها');
+  }, [pageData, cardsReady, currentPage, reviewLevel, handleAutoGenerate]);
 
   const handleStartSession = useCallback((cards: SRSCard[], sid: string, name: string) => {
+    setReviewLevel(cards[0]?.type === 'tahfeez-word' ? 'word' : 'ayah');
     setSessionCards(cards); setSessionId(sid); setSessionName(name); setSessionMode('review');
   }, []);
 
@@ -192,7 +226,11 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
   const getCardWordCount = useCallback((card: SRSCard): number => {
     const pd = allPages.find(p => p.pageNumber === card.page);
     if (!pd) return 0;
-    if (card.type === 'tahfeez-word') return 1;
+    if (card.type === 'tahfeez-word') {
+      const words = extractPageWords(pd.text, card.page);
+      const index = words.findIndex(word => word.key === card.contentKey);
+      return index < 0 ? 0 : Math.min(Math.max(1, useTahfeezStore.getState().hiddenWordsCount), words.length - index);
+    }
     const idx = typeof card.meta?.ayahIndex === 'number' ? Number(card.meta.ayahIndex) : -1;
     if (idx < 0) return 0;
     const groups = extractPageAyahGroups(pd.text, card.page);
@@ -215,7 +253,7 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
           cards={sessionCards}
           sessionId={sessionId}
           sessionName={sessionName}
-          onFinish={() => setSessionMode('setup')}
+          onFinish={() => { setResumeSuppressed(true); setSessionMode('setup'); }}
           onNavigateToPage={onNavigateToPage}
           portalName="التحفيظ"
           focusMode
@@ -245,8 +283,12 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
       onStartSession={handleStartSession}
       cardTypeFilter={srsType}
       onAutoGenerateCards={handleAutoGenerate}
+      getMissingCardCount={getMissingCardCount}
       resumeSessionId={resumeSessionId}
       allowInlineResume={!resumeSessionId}
+      autoResume={!resumeSuppressed}
+      sourceReady={cardsReady && allPages.length > 0}
+      isCardUsable={isCardUsable}
       headerContent={
         <div className="space-y-2">
           <div className="flex gap-2">
@@ -267,14 +309,14 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
               <p className="text-xs text-muted-foreground">الصفحة</p>
             </div>
           </div>
-          <Button onClick={addCurrentPage} variant="outline" className="w-full gap-2 font-arabic">
+          <Button onClick={addCurrentPage} disabled={!cardsReady || !pageData} variant="outline" className="w-full gap-2 font-arabic">
             <Plus className="w-4 h-4" /> إضافة {reviewLevel === 'ayah' ? 'صفحة' : 'كلمات'} الحالية
           </Button>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" className="flex-1 gap-1 font-arabic text-xs" onClick={handleExport}><Download className="w-3 h-3" /> تصدير</Button>
             <Button variant="outline" size="sm" className="flex-1 gap-1 font-arabic text-xs" onClick={handleImport}><Upload className="w-3 h-3" /> استيراد</Button>
             {totalCards > 0 && (
-              <Button variant="outline" size="sm" className="gap-1 font-arabic text-xs text-destructive" onClick={() => { if (confirm('حذف جميع البطاقات؟')) { clearAll(); toast.success('تم'); } }}>
+              <Button variant="outline" size="sm" className="gap-1 font-arabic text-xs text-destructive" onClick={() => { if (confirm('حذف بطاقات هذا النوع فقط؟ قد تتأثر الجلسات التي تستخدمها.')) { useSRSStore.setState(state => { const removed = new Set(state.cards.filter(c => c.type === srsType).map(c => c.id)); return { cards: state.cards.filter(c => !removed.has(c.id)), reviewLogs: state.reviewLogs.filter(log => !removed.has(log.cardId)) }; }); toast.success('تم حذف بطاقات هذا النوع'); } }}>
                 <Trash2 className="w-3 h-3" />
               </Button>
             )}
