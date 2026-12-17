@@ -111,6 +111,8 @@ export interface ReviewSessionMeta {
   archivedInSession: string[];
   suspendedIds: string[];
   currentIdx: number;
+  currentCardId?: string;
+  queueOrderIds?: string[];
 
   // Ratings map (cardId -> last rating)
   ratingsMap: Record<string, number>;
@@ -142,7 +144,11 @@ export const useReviewSessionStore = create<ReviewSessionStoreState>()(
       createSession: (meta) => {
         // Reuse an identical session created moments ago (double-tap guard).
         const dup = get().sessions.find(
-          s => s.portal === meta.portal && s.name === meta.name && !s.completed && Date.now() - s.createdAt < 15000
+          s => s.portal === meta.portal && !s.completed &&
+            !!meta.settings?.generalSessionId && s.settings?.generalSessionId === meta.settings.generalSessionId &&
+            s.cardIds.length === meta.cardIds.length &&
+            s.cardIds.every((id, index) => id === meta.cardIds[index]) &&
+            Date.now() - s.createdAt < 15000
         );
         if (dup) return dup.id;
         const id = `rs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
