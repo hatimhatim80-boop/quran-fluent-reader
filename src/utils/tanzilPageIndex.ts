@@ -133,6 +133,9 @@ export async function loadTanzilPageIndex(): Promise<[number, number][]> {
       index.push([sura, aya]);
     });
     
+    if (index.length !== 604 || index.some(([s, a], i) => !Number.isInteger(s) || s < 1 || s > 114 || !Number.isInteger(a) || a < 1 || (i > 0 && (s < index[i - 1][0] || (s === index[i - 1][0] && a <= index[i - 1][1]))))) {
+      throw new Error('Invalid or incomplete Quran page index');
+    }
     fullPageIndex = index;
     console.log(`Loaded Tanzil page index: ${index.length} pages`);
     return index;

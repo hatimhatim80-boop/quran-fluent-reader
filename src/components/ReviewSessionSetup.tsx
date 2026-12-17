@@ -243,6 +243,8 @@ export function ReviewSessionSetup({
         currentIdx: 0,
         currentCardId: undefined,
         queueOrderIds: undefined,
+        scheduledOutIds: undefined,
+        pendingDueById: undefined,
         ratingsMap: {},
         completed: false,
       });

@@ -12,6 +12,8 @@ export type CardStatus = 'current' | 'reviewed-good' | 'reviewed-bad' | 'new' | 
 interface ReviewCardIndexProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  sessionCards?: SRSCard[];
+  scheduledOutIds?: Set<string>;
   activeQueue: ReviewQueueEntry[];
   delayedQueue: ReviewQueueEntry[];
   currentIdx: number;
@@ -70,6 +72,8 @@ function getCardLabel(card: SRSCard, portalName: string): string {
 export function ReviewCardIndex({
   open,
   onOpenChange,
+  sessionCards,
+  scheduledOutIds,
   activeQueue,
   delayedQueue,
   currentIdx,
@@ -88,23 +92,14 @@ export function ReviewCardIndex({
   const isMobile = useIsMobile();
 
   const counters = useMemo(() => {
-    let total = activeQueue.length + delayedQueue.length;
-    let reviewed = 0;
-    let archived = archivedIds.size;
-    let remaining = 0;
-    let flagged = 0;
-
-    activeQueue.forEach(e => {
-      if (reviewedIds.has(e.card.id)) reviewed++;
-      if (e.card.flagged) flagged++;
-    });
-    delayedQueue.forEach(e => {
-      if (e.card.flagged) flagged++;
-    });
-    remaining = total - reviewed - archived;
-
-    return { total, reviewed, archived, remaining, flagged, delayed: delayedQueue.length };
-  }, [activeQueue, delayedQueue, reviewedIds, archivedIds]);
+    const allIds = new Set((sessionCards ?? [...activeQueue, ...delayedQueue].map(e => e.card)).map(c => c.id));
+    const excluded = new Set([...archivedIds, ...suspendedIds]);
+    const reviewed = [...allIds].filter(id => reviewedIds.has(id)).length;
+    const remaining = [...allIds].filter(id => !reviewedIds.has(id) && !excluded.has(id)).length;
+    return { total: allIds.size, reviewed, remaining,
+      archived: [...allIds].filter(id => archivedIds.has(id)).length,
+      delayed: delayedQueue.length };
+  }, [sessionCards, activeQueue, delayedQueue, reviewedIds, archivedIds, suspendedIds]);
 
   const progress = counters.total > 0 ? Math.round((counters.reviewed / counters.total) * 100) : 0;
 
@@ -224,6 +219,27 @@ export function ReviewCardIndex({
                   </div>
                 );
               })}
+            </>
+          )}
+          {!!scheduledOutIds?.size && (
+            <>
+              <p className="text-[10px] text-muted-foreground mt-3 mb-1 px-2">مراجعة في جلسات لاحقة ({scheduledOutIds.size})</p>
+              {sessionCards?.filter(card => scheduledOutIds.has(card.id) && !archivedIds.has(card.id)).map(card => (
+                <div key={card.id} className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground">
+                  <span className="flex-1">{card.label || getCardLabel(card, portalName)}</span>
+                </div>
+              ))}
+            </>
+          )}
+          {!!archivedIds.size && (
+            <>
+              <p className="text-[10px] text-muted-foreground mt-3 mb-1 px-2">المؤرشفة في الجلسة</p>
+              {sessionCards?.filter(card => archivedIds.has(card.id)).map(card => (
+                <div key={card.id} className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground">
+                  <span className="flex-1">{card.label || getCardLabel(card, portalName)}</span>
+                  <button title="إلغاء الأرشفة" onClick={() => onUnarchiveCard(card.id)} className="p-1 rounded hover:bg-accent"><ArchiveRestore className="w-3.5 h-3.5" /></button>
+                </div>
+              ))}
             </>
           )}
         </div>

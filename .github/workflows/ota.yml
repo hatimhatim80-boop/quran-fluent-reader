@@ -23,7 +23,7 @@ jobs:
         run: npm install
 
       - name: Test review session planning
-        run: npx vitest run src/utils/reviewSessionPlanning.test.ts
+        run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts
 
       - name: Build project
         run: npm run build

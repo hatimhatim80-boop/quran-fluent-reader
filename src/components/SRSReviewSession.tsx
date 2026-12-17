@@ -162,12 +162,35 @@ export function SRSReviewSession({
   }, [sessionId, updateSessionSettings]);
 
 
+  // Dual-queue system
+  const queueRef = useRef({ activeQueue: [] as ReviewQueueEntry[], delayedQueue: [] as ReviewQueueEntry[], currentIdx: 0 });
+  const [queues, setQueues] = useState(queueRef.current);
+  const { activeQueue, delayedQueue, currentIdx } = queues;
+  const commitQueues = useCallback((activeQueue: ReviewQueueEntry[], delayedQueue: ReviewQueueEntry[], index: number) => {
+    const next = { activeQueue, delayedQueue, currentIdx: Math.max(0, Math.min(index, activeQueue.length - 1)) };
+    queueRef.current = next;
+    setQueues(next);
+  }, []);
+  const [scheduledOutIds, setScheduledOutIds] = useState<Set<string>>(new Set());
+  const [initialized, setInitialized] = useState(false);
+  const ratingLock = useRef<number | null>(null);
+  const [reviewedCount, setReviewedCount] = useState(0);
+  const [totalSeen, setTotalSeen] = useState(1);
+  const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
+  const [ratingsMap, setRatingsMap] = useState<Map<string, SRSRating>>(new Map());
+  const [archivedIds, setArchivedIds] = useState<Set<string>>(new Set());
+  const [suspendedIds, setSuspendedIds] = useState<Set<string>>(new Set());
+  const [nextDueCountdown, setNextDueCountdown] = useState<string | null>(null);
+  const nextOrderRef = useRef(cards.length);
+  const sessionCreatedAt = useRef(Date.now());
+
   /** Reorders the remaining cards live and saves the choice on this session. */
   const applyQueueOrder = useCallback((mode: QueueOrder) => {
     setQueueOrder(mode);
     if (sessionId) updateSessionSettings(sessionId, { order: mode });
-    setActiveQueue(prev => {
-      const arr = [...prev];
+    const snapshot = queueRef.current;
+    {
+      const arr = [...snapshot.activeQueue];
       if (mode === 'mushaf') {
         arr.sort((a, b) => compareMushafCards(a.card, b.card));
       } else if (mode === 'random') {
@@ -178,27 +201,11 @@ export function SRSReviewSession({
       } else {
         arr.sort((a, b) => a.card.nextReview - b.card.nextReview);
       }
-      return arr;
-    });
-    setCurrentIdx(0);
-  }, [sessionId, updateSessionSettings]);
+      commitQueues(arr, snapshot.delayedQueue, 0);
+    }
+  }, [sessionId, updateSessionSettings, commitQueues]);
 
-  // Dual-queue system
-  const [activeQueue, setActiveQueue] = useState<ReviewQueueEntry[]>([]);
-  const [initialized, setInitialized] = useState(false);
-  const ratingLock = useRef<number | null>(null);
-  const [delayedQueue, setDelayedQueue] = useState<ReviewQueueEntry[]>([]);
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [reviewedCount, setReviewedCount] = useState(0);
-  const [totalSeen, setTotalSeen] = useState(1);
-  const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
-  const [ratingsMap, setRatingsMap] = useState<Map<string, SRSRating>>(new Map());
-  const [archivedIds, setArchivedIds] = useState<Set<string>>(new Set());
-  const [suspendedIds, setSuspendedIds] = useState<Set<string>>(new Set());
-  const [nextDueCountdown, setNextDueCountdown] = useState<string | null>(null);
-  const currentIdxRef = useRef(0);
-  const nextOrderRef = useRef(cards.length);
-  const sessionCreatedAt = useRef(Date.now());
+
 
   const getSavedSessionState = useCallback(() => {
     if (!sessionId) return undefined;
@@ -208,7 +215,6 @@ export function SRSReviewSession({
   const currentEntry = activeQueue[currentIdx];
   const card = currentEntry?.card;
 
-  useEffect(() => { currentIdxRef.current = currentIdx; }, [currentIdx]);
 
   const persistSessionState = useCallback(() => {
     if (!sessionId || !initialized) return;
@@ -222,6 +228,8 @@ export function SRSReviewSession({
       currentIdx,
       currentCardId: card?.id,
       queueOrderIds: [...activeQueue, ...delayedQueue].map(entry => entry.card.id),
+      scheduledOutIds: Array.from(scheduledOutIds),
+      pendingDueById: Object.fromEntries([...activeQueue, ...delayedQueue].map(entry => [entry.card.id, entry.dueAt])),
       ratingsMap: Object.fromEntries(ratingsMap),
     });
     if (generalSessionId) {
@@ -231,7 +239,7 @@ export function SRSReviewSession({
         progress: totalSeen > 0 ? Math.min(100, Math.round((reviewed.length / totalSeen) * 100)) : 0,
       });
     }
-  }, [sessionId, initialized, reviewedIds, archivedIds, suspendedIds, currentIdx, ratingsMap, updateSessionMeta, updateGeneralSession, card?.page, card?.id, activeQueue, delayedQueue, totalSeen]);
+  }, [sessionId, initialized, reviewedIds, archivedIds, suspendedIds, currentIdx, ratingsMap, updateSessionMeta, updateGeneralSession, card?.page, card?.id, activeQueue, delayedQueue, totalSeen, scheduledOutIds]);
 
   // Reset on new session
   useEffect(() => {
@@ -242,11 +250,14 @@ export function SRSReviewSession({
     const savedRatingsMap = new Map(
       Object.entries(savedSession?.ratingsMap ?? {}).map(([id, rating]) => [id, rating as SRSRating])
     );
+    const savedScheduled = new Set(enableRevealModes ? (savedSession?.scheduledOutIds ??
+      cards.filter(c => savedReviewedIds.has(c.id) && c.interval >= 1).map(c => c.id)) : []);
     const availableCards = cards.filter(
-      (sessionCard) => !savedArchivedIds.has(sessionCard.id) && !savedSuspendedIds.has(sessionCard.id)
+      (sessionCard) => !savedArchivedIds.has(sessionCard.id) && !savedSuspendedIds.has(sessionCard.id) && !savedScheduled.has(sessionCard.id)
     );
+    setScheduledOutIds(savedScheduled);
     const now = Date.now();
-    const queues = partitionSessionCards(availableCards, now, enableRevealModes ? savedReviewedIds : undefined);
+    const queues = partitionSessionCards(availableCards, now, enableRevealModes ? savedReviewedIds : undefined, savedSession?.pendingDueById);
     // Honour this session's saved order so the chosen order really applies.
     const savedOrder = (savedSession?.settings?.order as QueueOrder) || 'smart';
     // Card IDs already have the chosen order at creation. Restore the actual
@@ -258,11 +269,9 @@ export function SRSReviewSession({
       queues.activeQueue.sort((a, b) => compareMushafCards(a.card, b.card));
     }
     setQueueOrder(savedOrder);
-    setActiveQueue(queues.activeQueue);
-    setDelayedQueue(queues.delayedQueue);
     nextOrderRef.current = queues.nextOrder;
     const savedIndex = savedSession?.currentCardId ? queues.activeQueue.findIndex(entry => entry.card.id === savedSession.currentCardId) : -1;
-    setCurrentIdx(savedIndex >= 0 ? savedIndex : Math.min(Math.max(savedSession?.currentIdx ?? 0, 0), Math.max(queues.activeQueue.length - 1, 0)));
+    commitQueues(queues.activeQueue, queues.delayedQueue, savedIndex >= 0 ? savedIndex : savedSession?.currentIdx ?? 0);
     setReviewedCount(savedReviewedIds.size);
     setTotalSeen(Math.max(savedSession?.cardIds.length ?? cards.length, 1));
     setReviewedIds(savedReviewedIds);
@@ -275,30 +284,24 @@ export function SRSReviewSession({
     sessionCreatedAt.current = savedSession?.createdAt ?? Date.now();
     ratingLock.current = null;
     setInitialized(true);
-  }, [cards, getSavedSessionState, enableRevealModes]);
+  }, [cards, getSavedSessionState, enableRevealModes, commitQueues]);
 
   // Timer: promote delayed → active
   useEffect(() => {
     const tick = () => {
       const now = Date.now();
-      setDelayedQueue(prev => {
-        if (prev.length === 0) { setNextDueCountdown(null); return prev; }
-        const { readyQueue, delayedQueue: nextDelayed } = promoteDueQueue(prev, now);
-        setNextDueCountdown(getNextDueCountdownLabel(nextDelayed, now));
-        if (readyQueue.length > 0) {
-          const readySorted = [...readyQueue].sort((a, b) => a.dueAt - b.dueAt);
-          setActiveQueue(prevActive => {
-            if (prevActive.length === 0) return readySorted;
-            const pinnedIdx = Math.min(currentIdxRef.current, prevActive.length - 1);
-            return [...prevActive.slice(0, pinnedIdx + 1), ...readySorted, ...prevActive.slice(pinnedIdx + 1)];
-          });
-        }
-        return readyQueue.length > 0 ? nextDelayed : prev;
-      });
+      const snapshot = queueRef.current;
+      const { readyQueue, delayedQueue: nextDelayed } = promoteDueQueue(snapshot.delayedQueue, now);
+      setNextDueCountdown(getNextDueCountdownLabel(nextDelayed, now));
+      if (readyQueue.length) {
+        const readySorted = [...readyQueue].sort((a, b) => a.dueAt - b.dueAt);
+        const after = snapshot.activeQueue.length ? snapshot.currentIdx + 1 : 0;
+        commitQueues([...snapshot.activeQueue.slice(0, after), ...readySorted, ...snapshot.activeQueue.slice(after)], nextDelayed, snapshot.currentIdx);
+      }
     };
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [commitQueues]);
 
   // Persist session state
   useEffect(() => {
@@ -318,7 +321,7 @@ export function SRSReviewSession({
   useEffect(() => { if (card) onNavigateToPage(card.page); }, [card, onNavigateToPage]);
 
   // Reset answer state on card change
-  useEffect(() => { setAnswerRevealed(false); setShowManualInterval(false); }, [currentIdx, card?.id]);
+  useEffect(() => { setAnswerRevealed(false); setShowManualInterval(false); }, [currentIdx, card?.id, currentEntry?.order]);
 
   useEffect(() => {
     if (!availableAnswerModes.includes(answerMode)) applyAnswerMode(availableAnswerModes[0]);
@@ -377,7 +380,7 @@ export function SRSReviewSession({
     setAutoPaused(false);
     setActiveRevealMode(revealMode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card?.id, currentIdx]);
+  }, [card?.id, currentIdx, currentEntry?.order]);
 
   // Automatic word-by-word reveal.
   useEffect(() => {
@@ -388,15 +391,15 @@ export function SRSReviewSession({
   }, [answerRevealed, wordByWord, activeRevealMode, autoPaused, revealedWords, totalCardWords, wordRevealInterval]);
 
   // ── Recitation (never touches text reveal or session progress) ────────────
-  const [resolvedAyah, setResolvedAyah] = useState<{ cardId: string; ref: AyahRef | null } | null>(null);
-  const cardAyahRef = resolvedAyah?.cardId === card?.id ? resolvedAyah?.ref ?? null : null;
+  const [resolvedAyah, setResolvedAyah] = useState<{ cardId: string; order: number; ref: AyahRef | null } | null>(null);
+  const cardAyahRef = resolvedAyah?.cardId === card?.id && resolvedAyah?.order === currentEntry?.order ? resolvedAyah?.ref ?? null : null;
   useEffect(() => {
     let cancelled = false;
-    if (!card || !getCardAyahRef) { setResolvedAyah(null); return; }
+    if (!card || !currentEntry || !getCardAyahRef) { setResolvedAyah(null); return; }
     setResolvedAyah(null);
-    getCardAyahRef(card).then(ref => { if (!cancelled) setResolvedAyah({ cardId: card.id, ref }); }).catch(() => { if (!cancelled) setResolvedAyah(null); });
+    getCardAyahRef(card).then(ref => { if (!cancelled) setResolvedAyah({ cardId: card.id, order: currentEntry.order, ref }); }).catch(() => { if (!cancelled) setResolvedAyah(null); });
     return () => { cancelled = true; };
-  }, [card, getCardAyahRef]);
+  }, [card, currentEntry?.order, getCardAyahRef]);
 
   /** Plays audio only — reveal state, progress and ratings stay untouched. */
   const playRefs = useCallback((refs: (AyahRef | null)[], manual = false) => {
@@ -433,7 +436,7 @@ export function SRSReviewSession({
     return () => stopAudio();
   }, [cardAyahRef, audioMode, enableRevealModes, playRefs, prevRef]);
 
-  useEffect(() => () => stopAudio(), []);
+  useEffect(() => () => stopAudio(), [currentEntry?.order]);
 
   const sessionPages = useMemo(() => Array.from(new Set(cards.map(c => c.page))), [cards]);
 
@@ -450,53 +453,45 @@ export function SRSReviewSession({
   const revealWholeAyah = useCallback(() => setRevealedWords(Math.max(totalCardWords, 1)), [totalCardWords]);
 
 
-  // Suspend card
+  // Remove from both queues without skipping the current card if an earlier card was removed.
+  const removeFromQueues = useCallback((id: string) => {
+    const snapshot = queueRef.current;
+    const currentId = snapshot.activeQueue[snapshot.currentIdx]?.card.id;
+    const active = snapshot.activeQueue.filter(e => e.card.id !== id);
+    const delayed = snapshot.delayedQueue.filter(e => e.card.id !== id);
+    const retainedIndex = active.findIndex(e => e.card.id === currentId);
+    commitQueues(active, delayed, retainedIndex >= 0 ? retainedIndex : snapshot.currentIdx);
+    setNextDueCountdown(getNextDueCountdownLabel(delayed));
+    if (id === currentId) { setAnswerRevealed(false); setShowManualInterval(false); }
+  }, [commitQueues]);
+
   const handleSuspendCard = useCallback(() => {
     if (!card) return;
-    if (!card.flagged) toggleFlag(card.id);
+    if (!useSRSStore.getState().cards.find(c => c.id === card.id)?.flagged) toggleFlag(card.id);
     setSuspendedIds(prev => new Set(prev).add(card.id));
-    const nextActive = activeQueue.filter((_, i) => i !== currentIdx);
-    setActiveQueue(nextActive);
-    if (currentIdx >= nextActive.length && nextActive.length > 0) {
-      setCurrentIdx(nextActive.length - 1);
-    } else if (nextActive.length === 0 && delayedQueue.length === 0) {
-      setTimeout(() => onFinish(), 100);
-    }
-    setAnswerRevealed(false);
-    setShowManualInterval(false);
-  }, [card, activeQueue, currentIdx, delayedQueue, toggleFlag, onFinish]);
+    removeFromQueues(card.id);
+  }, [card, toggleFlag, removeFromQueues]);
 
-  // Archive card
   const handleArchiveCard = useCallback((cardId: string) => {
     archiveCard(cardId);
     setArchivedIds(prev => new Set(prev).add(cardId));
-    // Remove from active queue if it's there
-    const idx = activeQueue.findIndex(e => e.card.id === cardId);
-    if (idx >= 0) {
-      const nextActive = activeQueue.filter((_, i) => i !== idx);
-      setActiveQueue(nextActive);
-      if (currentIdx >= nextActive.length && nextActive.length > 0) {
-        setCurrentIdx(nextActive.length - 1);
-      } else if (nextActive.length === 0 && delayedQueue.length === 0) {
-        setTimeout(() => onFinish(), 100);
-      }
-    }
-    setAnswerRevealed(false);
-    setShowManualInterval(false);
-  }, [archiveCard, activeQueue, currentIdx, delayedQueue, onFinish]);
+    removeFromQueues(cardId);
+  }, [archiveCard, removeFromQueues]);
 
-  // Unarchive card
   const handleUnarchiveCard = useCallback((cardId: string) => {
     unarchiveCard(cardId);
-    setArchivedIds(prev => {
-      const next = new Set(prev);
-      next.delete(cardId);
-      return next;
-    });
-  }, [unarchiveCard]);
+    setArchivedIds(prev => { const next = new Set(prev); next.delete(cardId); return next; });
+    const fresh = useSRSStore.getState().cards.find(c => c.id === cardId);
+    const snapshot = queueRef.current;
+    if (fresh && !suspendedIds.has(cardId) && !scheduledOutIds.has(cardId) &&
+        ![...snapshot.activeQueue, ...snapshot.delayedQueue].some(e => e.card.id === cardId)) {
+      const entry = { card: fresh, dueAt: Date.now(), order: nextOrderRef.current++ };
+      commitQueues([...snapshot.activeQueue, entry], snapshot.delayedQueue, snapshot.currentIdx);
+    }
+  }, [unarchiveCard, suspendedIds, scheduledOutIds, commitQueues]);
 
   const handleRate = useCallback((rating: SRSRating, customInterval?: number) => {
-    if (!card || !currentEntry || !answerRevealed || ratingLock.current === currentEntry.order) return;
+    if (!card || !currentEntry || !answerRevealed || !fullyRevealed || ratingLock.current === currentEntry.order || queueRef.current.activeQueue[queueRef.current.currentIdx]?.order !== currentEntry.order) return;
     if (customInterval !== undefined && (!Number.isFinite(customInterval) || customInterval < 0)) return;
     ratingLock.current = currentEntry.order;
     rateCard(card.id, rating, customInterval);
@@ -504,13 +499,16 @@ export function SRSReviewSession({
     const nextReview = freshCard?.nextReview ?? 0;
     const now = Date.now();
 
-    const baseActiveQueue = activeQueue.filter((_, i) => i !== currentIdx);
-    const { readyQueue, delayedQueue: nextDelayedBase } = promoteDueQueue(delayedQueue, now);
+    const snapshot = queueRef.current;
+    const baseActiveQueue = snapshot.activeQueue.filter((_, i) => i !== snapshot.currentIdx);
+    const { readyQueue, delayedQueue: nextDelayedBase } = promoteDueQueue(snapshot.delayedQueue, now);
     let nextDelayedQueue = nextDelayedBase;
     const readySorted = [...readyQueue].sort((a, b) => a.dueAt - b.dueAt);
     let nextActiveQueue = [...readySorted, ...baseActiveQueue];
 
-    if (freshCard) {
+    if (freshCard && enableRevealModes && freshCard.interval >= 1) {
+      setScheduledOutIds(prev => new Set(prev).add(card.id));
+    } else if (freshCard) {
       const updatedEntry: ReviewQueueEntry = {
         card: freshCard,
         dueAt: nextReview,
@@ -523,28 +521,25 @@ export function SRSReviewSession({
       }
     }
 
-    setActiveQueue(nextActiveQueue);
-    setDelayedQueue(nextDelayedQueue);
+    commitQueues(nextActiveQueue, nextDelayedQueue, 0);
     setNextDueCountdown(getNextDueCountdownLabel(nextDelayedQueue, now));
-    setCurrentIdx(0);
-
-    if (nextActiveQueue.length === 0 && nextDelayedQueue.length === 0) {
-      if (sessionId) {
-        const savedSession = useReviewSessionStore.getState().getSession(sessionId);
-        useReviewSessionStore.getState().completeSession(sessionId);
-        const generalSessionId = savedSession?.settings?.generalSessionId;
-        if (generalSessionId) markGeneralSessionCompleted(generalSessionId);
-      }
-      // Only the general session linked above may be completed.
-      setTimeout(() => onFinish(), 100);
-    }
-
+    
     setReviewedCount(c => c + (reviewedIds.has(card.id) ? 0 : 1));
     setReviewedIds(prev => new Set(prev).add(card.id));
     setRatingsMap(prev => { const m = new Map(prev); m.set(card.id, rating); return m; });
     setAnswerRevealed(false);
     setShowManualInterval(false);
-  }, [card, currentEntry, activeQueue, currentIdx, delayedQueue, rateCard, onFinish, sessionId, markGeneralSessionCompleted, answerRevealed, reviewedIds]);
+  }, [card, currentEntry, activeQueue, currentIdx, delayedQueue, rateCard, onFinish, sessionId, markGeneralSessionCompleted, answerRevealed, reviewedIds, fullyRevealed, enableRevealModes, commitQueues]);
+
+  const completeReviewSession = useCallback(() => {
+    persistSessionState();
+    if (sessionId) {
+      const saved = useReviewSessionStore.getState().getSession(sessionId);
+      useReviewSessionStore.getState().completeSession(sessionId);
+      if (saved?.settings?.generalSessionId) markGeneralSessionCompleted(saved.settings.generalSessionId);
+    }
+    onFinish();
+  }, [persistSessionState, sessionId, markGeneralSessionCompleted, onFinish]);
 
   const finishReviewSession = useCallback(() => {
     persistSessionState();
@@ -555,15 +550,13 @@ export function SRSReviewSession({
   }, [persistSessionState, sessionId, markGeneralSessionPaused, onFinish]);
 
   const goToCard = useCallback((idx: number) => {
-    setActiveQueue(prev => {
-      if (idx >= 0 && idx < prev.length) {
-        setAnswerRevealed(false);
-        setShowManualInterval(false);
-        setCurrentIdx(idx);
-      }
-      return prev;
-    });
-  }, []);
+    const snapshot = queueRef.current;
+    if (idx >= 0 && idx < snapshot.activeQueue.length) {
+      setAnswerRevealed(false);
+      setShowManualInterval(false);
+      commitQueues(snapshot.activeQueue, snapshot.delayedQueue, idx);
+    }
+  }, [commitQueues]);
 
   const switchAnswerMode = useCallback(() => {
     const ci = availableAnswerModes.indexOf(answerMode);
@@ -580,7 +573,7 @@ export function SRSReviewSession({
         {nextDueCountdown && <p className="text-2xl font-bold text-primary animate-pulse">{nextDueCountdown}</p>}
         <p className="text-sm">ستعود البطاقات تلقائياً عند حلول موعد مراجعتها</p>
         <p className="text-xs text-muted-foreground/60">تمت مراجعة {reviewedCount} بطاقة</p>
-        <Button variant="outline" onClick={finishReviewSession} className="mt-4 font-arabic">إنهاء الجلسة</Button>
+        <Button variant="outline" onClick={finishReviewSession} className="mt-4 font-arabic">حفظ وخروج مؤقت</Button>
       </div>
     );
   }
@@ -588,8 +581,9 @@ export function SRSReviewSession({
   if (!card) {
     return (
       <div className="text-center py-8 font-arabic text-muted-foreground" dir="rtl">
-        <p>لا توجد بطاقات للمراجعة</p>
-        <Button variant="outline" onClick={onFinish} className="mt-4 font-arabic">إغلاق</Button>
+        <p className="text-lg font-bold text-foreground">انتهت بطاقات الجلسة</p>
+        <p className="text-sm mt-2">تمت مراجعة {reviewedCount} بطاقة{scheduledOutIds.size > 0 ? `، وحدد موعد لاحق لـ ${scheduledOutIds.size} منها` : ''}.</p>
+        <Button onClick={completeReviewSession} className="mt-4 font-arabic">إتمام الجلسة</Button>
       </div>
     );
   }
@@ -603,6 +597,8 @@ export function SRSReviewSession({
       <ReviewCardIndex
         open={showIndex}
         onOpenChange={setShowIndex}
+        sessionCards={cards}
+        scheduledOutIds={scheduledOutIds}
         activeQueue={activeQueue}
         delayedQueue={delayedQueue}
         currentIdx={currentIdx}
@@ -882,6 +878,7 @@ export function SRSReviewSession({
               {/* Smart Timing Buttons */}
               <div className="space-y-2">
                 <p className="text-xs text-muted-foreground font-arabic text-center font-bold">⏱ مدة الإعادة الذكية</p>
+                {!fullyRevealed && <p className="text-xs text-center text-muted-foreground font-arabic">أكمل إظهار الآية لتحديد موعد مراجعتها.</p>}
                 <div className="grid grid-cols-5 gap-2">
                   {[
                     { label: 'فوري', days: 0 },
@@ -892,6 +889,7 @@ export function SRSReviewSession({
                   ].map(({ label, days }) => (
                     <button
                       key={days}
+                      disabled={!fullyRevealed}
                       onClick={() => handleRate(3, days)}
                       className="py-2.5 px-2 rounded-lg border-2 border-primary/30 bg-primary/5 text-sm font-arabic font-bold hover:bg-primary/15 hover:border-primary/50 transition-colors"
                     >
@@ -910,6 +908,7 @@ export function SRSReviewSession({
                     ].map(({ label, days }) => (
                       <button
                         key={days}
+                        disabled={!fullyRevealed}
                         onClick={() => handleRate(3, days)}
                         className="py-2 px-1 rounded-md border border-border text-[11px] font-arabic hover:bg-accent transition-colors"
                       >
@@ -920,7 +919,7 @@ export function SRSReviewSession({
                 ) : (
                   <div className="flex justify-center">
                     <button onClick={() => setShowManualInterval(true)} className="text-xs text-primary font-arabic hover:underline">
-                      المزيد من المدد ←
+                      مدد لجلسات لاحقة ←
                     </button>
                   </div>
                 )}
@@ -940,6 +939,7 @@ export function SRSReviewSession({
                         return (
                           <button
                             key={rating}
+                            disabled={!fullyRevealed}
                             onClick={() => handleRate(rating)}
                             className="flex flex-col items-center gap-0.5 py-1.5 px-1 rounded-lg border border-border hover:bg-accent transition-colors"
                           >

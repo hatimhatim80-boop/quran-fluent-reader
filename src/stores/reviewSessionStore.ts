@@ -113,6 +113,8 @@ export interface ReviewSessionMeta {
   currentIdx: number;
   currentCardId?: string;
   queueOrderIds?: string[];
+  scheduledOutIds?: string[];
+  pendingDueById?: Record<string, number>;
 
   // Ratings map (cardId -> last rating)
   ratingsMap: Record<string, number>;

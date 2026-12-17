@@ -19,7 +19,7 @@ export async function getPageAyahRefs(pageNumber: number): Promise<AyahRef[]> {
 
   const pageIndex = await loadTanzilPageIndex();
   const start = pageIndex[pageNumber - 1];
-  if (!start) return [];
+  if (!start || (pageNumber < 604 && !pageIndex[pageNumber])) return [];
   const next = pageNumber < pageIndex.length ? pageIndex[pageNumber] : null;
 
   const refs: AyahRef[] = [];
