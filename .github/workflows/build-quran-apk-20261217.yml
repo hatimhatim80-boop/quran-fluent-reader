@@ -42,7 +42,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          GITHUB_RUN_NUMBER=20261217 APP_VERSION_NAME=2026.12.17.1516 ./gradlew --no-daemon assembleDebug
+          QFR_VERSION_CODE=20261217 APP_VERSION_NAME=2026.12.17.1516 ./gradlew --no-daemon assembleDebug --stacktrace
       - name: Verify APK and signature
         run: |
           mkdir -p release-output
