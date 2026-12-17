@@ -139,7 +139,7 @@ export function ReviewSessionSetup({
     const reviewId = String(hostGeneralSession?.quizSettings?.reviewSessionId || '');
     if (!reviewId) return undefined;
     const candidate = useReviewSessionStore.getState().getSession(reviewId);
-    return candidate?.portal === portal ? candidate : undefined;
+    return candidate?.portal === portal && (!candidate.settings?.generalSessionId || candidate.settings.generalSessionId === hostGeneralSession?.id) ? candidate : undefined;
   }, [hostGeneralSession, portal, reviewSessions]);
   const recentSessions = useMemo(() => reviewSessions.filter(s => s.portal === portal).sort((a, b) => b.updatedAt - a.updatedAt), [portal, reviewSessions]);
   const activeSession = linkedReviewSession ?? recentSessions.find(s => !s.completed);
@@ -190,7 +190,7 @@ export function ReviewSessionSetup({
 
   const handleStart = useCallback(async () => {
     if (!canStart || startingRef.current) return;
-    if (linkedReviewSession && !linkedReviewSession.completed &&
+    if (linkedReviewSession &&
         !confirm('إعادة إعداد هذه الجلسة ستبدأ مراجعتها من جديد. هل تريد المتابعة؟ اختر استئناف للحفاظ على التقدم.')) return;
     if (shouldGenerate && missingCount > 5000 && !confirm(`سيتم إنشاء ${formatArabicNumber(missingCount)} بطاقة. قد يستغرق ذلك بعض الوقت. هل تريد المتابعة؟`)) return;
     startingRef.current = true;
@@ -257,7 +257,7 @@ export function ReviewSessionSetup({
         reviewLevel: portal === 'tahfeez' ? (typeFilters?.includes('tahfeez-word') ? 'word' : 'ayah') : undefined,
         extra: { tahfeezSettings: captureTahfeezSettings(), signature },
       });
-      const genId = existing.settings?.generalSessionId ?? hostGeneralSession?.id;
+      const genId = hostGeneralSession?.id ?? existing.settings?.generalSessionId;
       if (genId && sessionsStore.getSession(genId)) {
         sessionsStore.updateSession(genId, {
           name,
@@ -361,21 +361,19 @@ export function ReviewSessionSetup({
 
   React.useEffect(() => {
     if (!ready || !autoResume || !resumeSessionId || resumedId.current === resumeSessionId) return;
-    const generalSession = sessionsStore.getSession(resumeSessionId);
-    const reviewSessionId = String(generalSession?.quizSettings?.reviewSessionId || '');
-    if (!reviewSessionId) return;
-    const reviewSession = useReviewSessionStore.getState().getSession(reviewSessionId);
+    const reviewSession = linkedReviewSession;
     if (reviewSession && reviewSession.portal === portal && !reviewSession.completed) {
       resumedId.current = resumeSessionId;
       handleResume(reviewSession);
     }
-  }, [ready, autoResume, resumeSessionId, portal, handleResume, sessionsStore, reviewSessions]);
+  }, [ready, autoResume, resumeSessionId, portal, handleResume, linkedReviewSession]);
 
   if (!ready) return <div className="p-8 text-center font-arabic text-sm text-muted-foreground space-y-3" role="status"><Loader2 className="w-5 h-5 animate-spin mx-auto" /> <p>جاري تحميل بيانات المراجعة المحفوظة…</p>{loadSlow && <><p>تأخر تحميل البيانات. لن يتم إنشاء جلسة قبل اكتمال التحميل.</p><Button variant="outline" onClick={() => { setLoadSlow(false); window.location.reload(); }}>إعادة التحميل</Button></>}</div>;
 
   return (
     <div className="p-4 space-y-4 font-arabic" dir="rtl">
       <h2 className="font-bold text-lg">{linkedReviewSession ? 'إعدادات جلسة المراجعة' : 'إنشاء جلسة مراجعة'}</h2>
+      {hostGeneralSession?.quizSettings?.reviewSessionId && !linkedReviewSession && <p role="alert" className="text-sm text-muted-foreground">تعذر ربط سجل المراجعة القديم بهذه الجلسة. يمكنك إعدادها من جديد دون تعديل جلسة أخرى.</p>}
       {resumeSessionId && !hostGeneralSession && <p role="alert" className="text-sm text-destructive">لم يتم العثور على الجلسة المطلوبة. ارجع إلى قائمة الجلسات واختر جلسة صالحة.</p>}
       {startError && <p role="alert" className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">{startError}</p>
       {/* Resume active session */}
