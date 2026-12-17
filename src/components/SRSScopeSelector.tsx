@@ -6,7 +6,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { SURAH_INFO, SURAH_NAMES } from '@/utils/quranPageIndex';
 import { Book, Layers, Hash, FileText, Search, CheckCircle2, ArrowLeftRight } from 'lucide-react';
 import { JuzQuartersAccordion } from './JuzQuartersAccordion';
-import { getQuarterPageRange } from '@/utils/quranQuarters';
+import { getQuarterPageRange, QURAN_QUARTERS } from '@/utils/quranQuarters';
 
 export type SRSScopeType = 'current-page' | 'page-range' | 'surah' | 'juz' | 'hizb' | 'all-due' | 'flagged';
 
@@ -41,7 +41,8 @@ const JUZ_DATA = [
 
 const HIZB_DATA = JUZ_DATA.flatMap((juz, idx) => {
   const nextJuzPage = idx < 29 ? JUZ_DATA[idx + 1].page : 605;
-  const midPage = Math.floor((juz.page + nextJuzPage) / 2);
+  const midPage = QURAN_QUARTERS.find(q => q.hizb === juz.number * 2 && q.quarter_in_hizb === 1)?.page
+    ?? Math.floor((juz.page + nextJuzPage) / 2);
   return [
     { number: juz.number * 2 - 1, juz: juz.number, half: 1, page: juz.page },
     { number: juz.number * 2, juz: juz.number, half: 2, page: midPage },
@@ -59,7 +60,8 @@ interface SRSScopeSelectorProps {
 export function scopeToPages(scope: SRSScope): number[] | null {
   const { type, from, to } = scope;
   if (type === 'all-due' || type === 'flagged') return null;
-  if (type === 'current-page') return [from];
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return [];
+  if (type === 'current-page') return from >= 1 && from <= 604 ? [from] : [];
   if (type === 'page-range') {
     const f = Math.max(1, Math.min(from, to));
     const t = Math.min(604, Math.max(from, to));
@@ -71,10 +73,11 @@ export function scopeToPages(scope: SRSScope): number[] | null {
     const f = Math.min(from, to);
     const t = Math.max(from, to);
     const startInfo = SURAH_INFO[f];
-    if (!startInfo) return null;
+    if (!startInfo || t > 114 || f < 1) return [];
     const startPage = startInfo[0];
     const nextSurah = SURAHS.find(s => s.number === t + 1);
-    const endPage = nextSurah ? nextSurah.startPage - 1 : 604;
+    // Several short surahs begin on the same page; never produce an empty range.
+    const endPage = nextSurah ? Math.max(startPage, nextSurah.startPage - 1) : 604;
     const pages: number[] = [];
     for (let p = startPage; p <= endPage; p++) pages.push(p);
     return pages;
@@ -92,7 +95,7 @@ export function scopeToPages(scope: SRSScope): number[] | null {
     const f = Math.max(1, Math.min(from, to));
     const t = Math.min(60, Math.max(from, to));
     const fromHizb = HIZB_DATA[f - 1];
-    if (!fromHizb) return null;
+    if (!fromHizb || t < f) return [];
     const startPage = fromHizb.page;
     const endPage = t < 60 ? (HIZB_DATA[t]?.page || 605) - 1 : 604;
     const pages: number[] = [];
