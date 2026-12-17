@@ -133,6 +133,8 @@ interface SRSState {
   reviewLogs: SRSReviewLog[];
 
   addCard: (card: Omit<SRSCard, 'easeFactor' | 'interval' | 'repetitions' | 'nextReview' | 'lastReview' | 'createdAt' | 'successCount' | 'failCount'>) => void;
+  /** Add many cards with one state update and one storage write. */
+  addCards: (cards: Parameters<SRSState['addCard']>[0][]) => number;
   removeCard: (id: string) => void;
   hasCard: (id: string) => boolean;
   toggleFlag: (id: string) => void;
@@ -177,6 +179,21 @@ export const useSRSStore = create<SRSState>()(
           failCount: 0,
         };
         set({ cards: [...existing, card] });
+      },
+
+      addCards: (items) => {
+        const existing = get().cards;
+        const ids = new Set(existing.map(c => c.id));
+        const now = Date.now();
+        const additions: SRSCard[] = [];
+        for (const item of items) {
+          if (ids.has(item.id)) continue;
+          ids.add(item.id);
+          additions.push({ ...item, easeFactor: 2.5, interval: 0, repetitions: 0,
+            nextReview: now, lastReview: 0, createdAt: now, successCount: 0, failCount: 0 });
+        }
+        if (additions.length) set({ cards: [...existing, ...additions] });
+        return additions.length;
       },
 
       removeCard: (id) => {
@@ -275,7 +292,7 @@ export const useSRSStore = create<SRSState>()(
 
       getDueCount: (type, pageFilter) => {
         const now = Date.now();
-        let due = get().cards.filter(c => c.nextReview <= now && !c.flagged);
+        let due = get().cards.filter(c => c.nextReview <= now && !c.flagged && !c.archived);
         if (type) due = due.filter(c => c.type === type);
         if (pageFilter && pageFilter.length > 0) {
           const pageSet = new Set(pageFilter);
