@@ -172,12 +172,15 @@ export function TahfeezQuizView({
 
   // Redistribute lines based on device
   const effectiveText = useMemo(() => {
+    // Forced review card keys refer to the original page token positions.
+    // Redistributing first would shift those keys and hide the wrong words.
+    if (forceBlankedKeys?.length || forceAyahIds?.length || forceAyahIndices?.length) return page.text;
     if (!shouldRedistribute(mobileLinesPerPage, desktopLinesPerPage, balanceLastLine)) return page.text;
     const originalLines = page.text.split('\n');
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const targetLines = isMobile ? mobileLinesPerPage : desktopLinesPerPage;
     return redistributeLines(originalLines, targetLines, minWordsPerLine, balanceLastLine).join('\n');
-  }, [page.text, displayMode, mobileLinesPerPage, desktopLinesPerPage, minWordsPerLine, balanceLastLine]);
+  }, [page.text, displayMode, mobileLinesPerPage, desktopLinesPerPage, minWordsPerLine, balanceLastLine, forceBlankedKeys, forceAyahIds, forceAyahIndices]);
 
   // Parse all word tokens (excluding headers, bismillah-as-separator, spaces, verse numbers)
   // Exception: page 1 (Al-Fatiha) — bismillah IS the first ayah and must be tokenized.
