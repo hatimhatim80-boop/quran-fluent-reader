@@ -352,6 +352,13 @@ export default function Sessions() {
     const name = newName.trim() || `${defaultNames[newType]} - ${new Date().toLocaleDateString('ar-SA')}`;
     const start = parseInt(newStartPage) || 1;
     const end = newEndPage ? parseInt(newEndPage) || undefined : undefined;
+    if (newType === 'tahfeez-review') {
+      const from = Number(newStartPage), to = newEndPage ? Number(newEndPage) : from;
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > 604 || to < from) {
+        toast.error('حدد نطاق صفحات صحيحاً من 1 إلى 604، وتأكد أن النهاية لا تسبق البداية.');
+        return;
+      }
+    }
     const gId = newGroupId && newGroupId !== 'none' ? newGroupId : undefined;
     const id = store.createSession(name, newType, start, end, gId);
     setShowCreate(false);
@@ -368,7 +375,8 @@ export default function Sessions() {
       return;
     }
     localStorage.setItem(portal === '/mushaf' ? 'quran-app-ghareeb-start-page' : 'quran-app-tahfeez-start-page', String(start));
-    navigate(portal);
+    if (newType === 'tahfeez-review') navigate(`${portal}?sessionId=${id}`);
+    else navigate(portal);
   };
 
   const handleContinue = (session: Session) => {
