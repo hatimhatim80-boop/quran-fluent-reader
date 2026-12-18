@@ -416,7 +416,7 @@ export function GhareebEntryResetButton({ onReset }: { onReset: () => void }) {
   return (
     <button
       onClick={handleReset}
-      className="flex items-center gap-1 text-[11px] font-arabic text-muted-foreground hover:text-primary transition-colors px-2 py-1 rounded-lg hover:bg-primary/10"
+      className="flex items-center gap-1 min-h-[44px] justify-center text-sm font-arabic text-foreground bg-muted hover:text-primary transition-colors px-2 py-1 rounded-lg"
       title="تغيير طريقة الدخول"
     >
       <Settings className="w-3 h-3" />

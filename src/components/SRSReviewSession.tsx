@@ -588,6 +588,7 @@ export function SRSReviewSession({
     );
   }
 
+  const ghareebFocus = focusMode && portalName === 'الغريب';
   const total = activeQueue.length;
   const progress = totalSeen > 0 ? Math.min(100, (reviewedIds.size / totalSeen) * 100) : 0;
 
@@ -617,6 +618,17 @@ export function SRSReviewSession({
 
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        {ghareebFocus && <header className="shrink-0 border-b border-border bg-card/80 px-3 pt-2 pb-2 space-y-2 font-arabic">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-primary">مراجعة الغريب</h2>
+            <span className="text-xs text-muted-foreground">{currentIdx+1}/{total}{delayedQueue.length>0?` · مؤجلة ${delayedQueue.length}`:''}{nextDueCountdown?` · ${nextDueCountdown}`:''}</span>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <button onClick={()=>setShowIndex(!showIndex)} className="flex items-center justify-center gap-1 min-h-[44px] rounded-lg bg-muted"><List className="h-4 w-4"/> الفهرس</button>
+            <button onClick={()=>setShowSettings(v=>!v)} aria-expanded={showSettings} className="flex items-center justify-center gap-1 min-h-[44px] rounded-lg bg-muted"><Settings2 className="h-4 w-4"/> الإعدادات</button>
+            <button onClick={finishReviewSession} className="flex items-center justify-center gap-1 min-h-[44px] rounded-lg bg-muted"><X className="h-4 w-4"/> حفظ وخروج</button>
+          </div>
+        </header>}
         {/* Header — hidden in focus mode, replaced with minimal bar */}
         {!focusMode && (
           <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card/80 backdrop-blur-sm shrink-0">
@@ -760,6 +772,11 @@ export function SRSReviewSession({
             )}
             <SessionFontSettings sessionType={activeSessionType || 'tahfeez-review'} reviewSessionId={sessionId} compact />
 
+            {ghareebFocus && <div className="grid grid-cols-2 gap-2 text-xs font-arabic">
+              <button onClick={()=>toggleFlag(card.id)} aria-pressed={!!card.flagged} className="min-h-[44px] bg-muted rounded-lg flex items-center justify-center gap-1"><Flag className="h-4 w-4"/> {card.flagged?'إلغاء التمييز':'تمييز البطاقة'}</button>
+              <button onClick={()=>{if(window.confirm('أرشفة البطاقة الحالية؟')){handleArchiveCard(card.id);setShowSettings(false);}}} className="min-h-[44px] bg-muted rounded-lg flex items-center justify-center gap-1"><Archive className="h-4 w-4"/> أرشفة البطاقة</button>
+              {availableAnswerModes.length>1&&<button onClick={switchAnswerMode} className="min-h-[44px] bg-muted rounded-lg col-span-2">عرض: {ANSWER_MODE_LABEL[answerMode]}</button>}
+            </div>}
             {settingsPanel}
             {headerExtra}
           </div>
@@ -768,7 +785,7 @@ export function SRSReviewSession({
         {/* Actions — always fixed at bottom */}
         <div className="border-t border-border bg-card/80 backdrop-blur-sm px-3 py-3 space-y-2 shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 8px)' }}>
           {/* Focus mode: top bar with index + exit + counter + actions */}
-          {focusMode && (
+          {focusMode && !ghareebFocus && (
             <div className="flex items-center justify-between mb-1">
               <div className="flex items-center gap-1.5">
                 <button
@@ -861,7 +878,7 @@ export function SRSReviewSession({
                 </Button>
                 <Button onClick={handleSuspendCard} variant="outline" size="lg" className="font-arabic gap-1 text-destructive hover:bg-destructive/10">
                   <Ban className="w-4 h-4" />
-                  تعليق
+                  {ghareebFocus?'تعليق البطاقة':'تعليق'}
                 </Button>
               </div>
               {!focusMode && availableAnswerModes.length > 1 && (
@@ -891,7 +908,7 @@ export function SRSReviewSession({
                       key={days}
                       disabled={!fullyRevealed}
                       onClick={() => handleRate(3, days)}
-                      className="py-2.5 px-2 rounded-lg border-2 border-primary/30 bg-primary/5 text-sm font-arabic font-bold hover:bg-primary/15 hover:border-primary/50 transition-colors"
+                      className="min-h-[44px] py-2 px-1 rounded-lg border-2 border-primary/30 bg-primary/5 text-sm font-arabic font-bold hover:bg-primary/15 hover:border-primary/50 transition-colors"
                     >
                       {label}
                     </button>
@@ -910,7 +927,7 @@ export function SRSReviewSession({
                         key={days}
                         disabled={!fullyRevealed}
                         onClick={() => handleRate(3, days)}
-                        className="py-2 px-1 rounded-md border border-border text-[11px] font-arabic hover:bg-accent transition-colors"
+                        className="min-h-[44px] py-2 px-1 rounded-md border border-border text-[11px] font-arabic hover:bg-accent transition-colors"
                       >
                         {label}
                       </button>
@@ -918,8 +935,8 @@ export function SRSReviewSession({
                   </div>
                 ) : (
                   <div className="flex justify-center">
-                    <button onClick={() => setShowManualInterval(true)} className="text-xs text-primary font-arabic hover:underline">
-                      مدد لجلسات لاحقة ←
+                    <button onClick={() => setShowManualInterval(true)} className="min-h-[44px] px-4 rounded-lg bg-muted text-xs text-primary font-arabic hover:underline">
+                      مدد مراجعة أطول
                     </button>
                   </div>
                 )}

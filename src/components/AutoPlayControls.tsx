@@ -4,6 +4,7 @@ import { Slider } from '@/components/ui/slider';
 import { Input } from '@/components/ui/input';
 
 interface AutoPlayControlsProps {
+  showPlayback?: boolean;
   isPlaying: boolean;
   /** Speed in seconds */
   speed: number;
@@ -31,6 +32,7 @@ function formatSpeedArabic(v: number): string {
 }
 
 export function AutoPlayControls({
+  showPlayback = true,
   isPlaying,
   speed,
   wordsCount,
@@ -68,7 +70,7 @@ export function AutoPlayControls({
   return (
     <div className="space-y-3" dir="rtl">
       {/* Playback Controls — RTL-correct: right arrow = prev (earlier), left arrow = next (later) */}
-      <div className="flex items-center justify-center gap-2 sm:gap-3">
+      {showPlayback ? <div className="flex items-center justify-center gap-2 sm:gap-3">
         <button
           onClick={onPrev}
           disabled={currentWordIndex <= 0}
@@ -114,12 +116,16 @@ export function AutoPlayControls({
         </button>
       </div>
 
+      : <div className="grid grid-cols-2 gap-2">
+        <button className="min-h-[44px] bg-muted rounded-lg flex items-center justify-center gap-1 text-xs disabled:opacity-40" onClick={onPrev} disabled={currentWordIndex<=0}><SkipForward className="h-4 w-4"/>الكلمة السابقة</button>
+        <button className="min-h-[44px] bg-muted rounded-lg flex items-center justify-center gap-1 text-xs disabled:opacity-40" onClick={onNext} disabled={currentWordIndex>=wordsCount-1}>الكلمة التالية<SkipBack className="h-4 w-4"/></button>
+      </div>}
       {/* Speed: current value + ±  */}
       <div className="flex items-center justify-center gap-2">
         <button
-          onClick={() => onSpeedChange(clamp(speed - step))}
+          aria-label="تقليل مدة ظهور الكلمة" onClick={() => onSpeedChange(clamp(speed - step))}
           disabled={speed <= 0.1}
-          className="w-8 h-8 rounded-lg border border-border flex items-center justify-center hover:bg-muted disabled:opacity-30 transition-colors"
+          className="w-11 h-11 rounded-lg border border-border flex items-center justify-center hover:bg-muted disabled:opacity-30 transition-colors"
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
@@ -143,7 +149,7 @@ export function AutoPlayControls({
         ) : (
           <button
             onClick={() => { setShowInput(true); setInputValue(String(speed)); }}
-            className="px-3 py-1 rounded-lg bg-primary/10 text-primary font-bold text-sm font-arabic tabular-nums min-w-[4rem] text-center"
+            className="min-h-[44px] px-3 py-1 rounded-lg bg-primary/10 text-primary font-bold text-sm font-arabic tabular-nums min-w-[4rem] text-center"
             title="اضغط لإدخال قيمة مخصصة"
           >
             {formatSpeed(speed)}
@@ -151,9 +157,9 @@ export function AutoPlayControls({
         )}
 
         <button
-          onClick={() => onSpeedChange(clamp(speed + step))}
+          aria-label="زيادة مدة ظهور الكلمة" onClick={() => onSpeedChange(clamp(speed + step))}
           disabled={speed >= 30}
-          className="w-8 h-8 rounded-lg border border-border flex items-center justify-center hover:bg-muted disabled:opacity-30 transition-colors"
+          className="w-11 h-11 rounded-lg border border-border flex items-center justify-center hover:bg-muted disabled:opacity-30 transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -166,7 +172,7 @@ export function AutoPlayControls({
             <button
               key={p}
               onClick={() => onSpeedChange(p)}
-              className={`px-2 py-0.5 rounded text-[10px] font-arabic transition-all ${
+              className={`min-h-[36px] min-w-[42px] px-2 py-1 rounded text-xs font-arabic transition-all ${
                 Math.abs(speed - p) < 0.05
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-muted text-muted-foreground hover:text-foreground'

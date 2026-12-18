@@ -41,6 +41,8 @@ interface ToolbarProps {
   onHighlightWord?: (index: number) => void;
   onRefreshData?: () => void;
   onForceRebuild?: () => void;
+  /** Reader's main transport controls live in the bottom dock. */
+  readerLayout?: boolean;
 }
 
 export function Toolbar({ 
@@ -57,6 +59,7 @@ export function Toolbar({
   onHighlightWord,
   onRefreshData,
   onForceRebuild,
+  readerLayout = false,
 }: ToolbarProps) {
   const [showAdminTools, setShowAdminTools] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -118,6 +121,66 @@ export function Toolbar({
       setIsUpdating(false);
     }
   }, [isUpdating, settings.update?.manifestUrl]);
+
+  if(readerLayout) return (
+    <header className="w-full min-w-0 font-arabic" dir="rtl" data-ghareeb-header>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-1 sm:gap-3">
+        <button type="button" onClick={()=>navigate('/')} title="الرئيسية" className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+          <Home className="h-4 w-4" aria-hidden="true"/>الرئيسية
+        </button>
+        <DiagnosticModeActivator>
+          <h1 className="text-base sm:text-lg font-bold leading-tight text-center text-foreground">بوابة الغريب</h1>
+        </DiagnosticModeActivator>
+        <button type="button" onClick={handleUpdate} disabled={isUpdating} title={isNative?"تحديث التطبيق والبيانات":"تحديث البيانات"} className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+          {isUpdating?<Loader2 className="h-4 w-4 animate-spin" />:<RefreshCw className="h-4 w-4" aria-hidden="true"/>}تحديث
+        </button>
+        <SettingsDialog>
+          <button type="button" title="الإعدادات العامة" className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+            <Settings2 className="h-4 w-4" aria-hidden="true"/>إعدادات
+          </button>
+        </SettingsDialog>
+      </div>
+      {canShowAdminToggle && <div className="flex flex-wrap items-center justify-end gap-1">
+        <button className="flex min-h-[36px] items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted" onClick={()=>setShowAdminTools(v=>!v)} aria-expanded={showAdminTools}><MoreHorizontal className="h-4 w-4"/>أدوات الإدارة</button>
+                {showAdminTools && (
+          <>
+            <FullFilesViewer pages={pages} allWords={allWords} onRefresh={onRefreshData}>
+              <button className="nav-button min-h-[44px] rounded-lg px-2 flex items-center justify-center gap-1 font-arabic text-xs" title="عرض الملفات">
+                <FolderOpen className="w-4 h-4" /> الملفات
+              </button>
+            </FullFilesViewer>
+
+            <WorkingDataManager allWords={allWords}>
+              <button className="nav-button min-h-[44px] rounded-lg px-2 flex items-center justify-center gap-1 font-arabic text-xs" title="مدير التعديلات">
+                <Database className="w-4 h-4" /> التعديلات
+              </button>
+            </WorkingDataManager>
+
+            <FullPageEditorDialog
+              currentPage={currentPage}
+              pages={pages}
+              pageWords={pageWords}
+              allWords={allWords}
+              renderedWords={renderedWords}
+              onNavigateToPage={onNavigateToPage}
+              onHighlightWord={onHighlightWord}
+              onRefreshData={onRefreshData}
+            >
+              <button className="nav-button min-h-[44px] rounded-lg px-2 flex items-center justify-center gap-1 font-arabic text-xs" title="محرر الصفحات">
+                <FileText className="w-4 h-4" /> المحرر
+              </button>
+            </FullPageEditorDialog>
+
+            <BuildCenterDialog>
+              <button className="nav-button min-h-[44px] rounded-lg px-2 flex items-center justify-center gap-1 font-arabic text-xs" title="مركز البناء">
+                <Rocket className="w-4 h-4" /> البناء
+              </button>
+            </BuildCenterDialog>
+          </>
+        )}
+      </div>}
+    </header>
+  );
 
   return (
     <header className="pb-1">

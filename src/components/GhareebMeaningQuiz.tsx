@@ -910,33 +910,16 @@ export function GhareebMeaningQuiz({
       <style>{dynamicCss}</style>
 
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-card/80 backdrop-blur-sm px-3 py-2 shrink-0">
-        <div className="flex items-center gap-2">
-          <span className="font-arabic text-sm font-bold text-primary">المعنى ← الكلمة في المصحف</span>
-          <span className="text-xs text-muted-foreground font-arabic">
-            {isUnlimited ? histPos+1 : Math.min(distinctShown,limit)} / {isUnlimited ? '∞' : limit} · ✓{score.correct} · ✗{score.wrong}
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => setShowLiveSettings(true)}
-            title="إعدادات الجلسة"
-            className="nav-button w-7 h-7 rounded-full"
-          >
-            <Settings className="w-3.5 h-3.5" />
-          </button>
-          <button onClick={reshuffle} title="إعادة الخلط" className="nav-button w-7 h-7 rounded-full">
-            <Shuffle className="w-3.5 h-3.5" />
-          </button>
-          <button onClick={goPrev} disabled={histPos <= 0 || !!pendingRateCardId} className="nav-button w-7 h-7 rounded-full disabled:opacity-30">
-            <ChevronRight className="w-4 h-4" />
-          </button>
-          <button onClick={() => goNext()} disabled={!!pendingRateCardId || (!isUnlimited && distinctShown >= limit && histPos >= history.length - 1)} className="nav-button w-7 h-7 rounded-full disabled:opacity-30">
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button onClick={onClose} className="nav-button w-7 h-7 rounded-full mr-2">
-            <X className="w-4 h-4" />
-          </button>
+      <div className="border-b border-border bg-card/80 px-3 py-2 shrink-0 font-arabic">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-primary">تدريب المعاني</h2>
+            <p className="text-[11px] text-muted-foreground">{isUnlimited ? histPos+1 : Math.min(distinctShown,limit)} / {isUnlimited?'∞':limit} · صحيح {score.correct} · خطأ {score.wrong}</p>
+          </div>
+          <div className="flex shrink-0 gap-1">
+            <button onClick={()=>setShowLiveSettings(true)} className="min-h-[44px] px-2 bg-muted rounded-lg text-xs flex items-center gap-1"><Settings className="h-4 w-4"/>إعدادات</button>
+            <button onClick={onClose} className="min-h-[44px] px-2 bg-muted rounded-lg text-xs flex items-center gap-1"><X className="h-4 w-4"/>{sessionId?'حفظ وخروج':'خروج'}</button>
+          </div>
         </div>
       </div>
 
@@ -1004,7 +987,7 @@ export function GhareebMeaningQuiz({
               <button
                 key={label}
                 onClick={() => handleRateAndAdvance(3, days)}
-                className="py-1.5 px-1 rounded-md border border-primary/30 bg-primary/5 text-[11px] font-arabic font-bold hover:bg-primary/15 hover:border-primary/50 transition-colors"
+                className="min-h-[44px] py-1.5 px-1 rounded-md border border-primary/30 bg-primary/5 text-[11px] font-arabic font-bold hover:bg-primary/15 hover:border-primary/50 transition-colors"
               >
                 {label}
               </button>
@@ -1021,7 +1004,7 @@ export function GhareebMeaningQuiz({
               <button
                 key={label}
                 onClick={() => handleRateAndAdvance(3, days)}
-                className="py-1.5 px-1 rounded-md border border-border text-[11px] font-arabic hover:bg-accent transition-colors"
+                className="min-h-[44px] py-1.5 px-1 rounded-md border border-border text-[11px] font-arabic hover:bg-accent transition-colors"
               >
                 {label}
               </button>
@@ -1032,15 +1015,7 @@ export function GhareebMeaningQuiz({
       {solved && !shouldShowReviewDurationButtons && (
         <div className="border-t border-border bg-card/60 px-4 py-2 text-center shrink-0">
           {finished ? <p className="font-semibold font-arabic text-primary">انتهى التدريب · {score.correct} صحيح · {score.wrong} محاولة غير صحيحة</p> : !config.autoAdvance ? (
-            <Button
-              size="sm"
-              variant="default"
-              onClick={() => { clearAllHighlights(); goNext(); }}
-              disabled={!isUnlimited && distinctShown >= limit && histPos >= history.length - 1}
-              className="font-arabic"
-            >
-              السؤال التالي
-            </Button>
+            <p className="text-xs text-primary font-arabic">أحسنت، انتقل إلى السؤال التالي.</p>
           ) : (
             <p className="text-[11px] text-muted-foreground font-arabic">
               ينتقل تلقائياً بعد {(config.correctHighlightDurationMs / 1000).toFixed(1)} ث...
@@ -1048,11 +1023,11 @@ export function GhareebMeaningQuiz({
           )}
           {!isUnlimited && distinctShown >= limit && histPos >= history.length - 1 && (
             <div className="mt-2 flex items-center justify-center gap-2">
-              <Button size="sm" variant="outline" className="font-arabic gap-1" onClick={reshuffle}>
+              <Button size="sm" variant="outline" className="font-arabic gap-1 min-h-[44px]" onClick={reshuffle}>
                 <RotateCcw className="w-3.5 h-3.5" />
                 إعادة
               </Button>
-              <Button size="sm" variant="outline" className="font-arabic" onClick={onClose}>
+              <Button size="sm" variant="outline" className="font-arabic min-h-[44px]" onClick={onClose}>
                 إنهاء
               </Button>
             </div>
@@ -1060,6 +1035,11 @@ export function GhareebMeaningQuiz({
         </div>
       )}
 
+      {!finished && !shouldShowReviewDurationButtons && <nav aria-label="التنقل في أسئلة المعاني" className="grid grid-cols-3 gap-2 shrink-0 border-t border-border bg-background px-3 py-2 font-arabic text-xs" style={{paddingBottom:'max(8px, env(safe-area-inset-bottom))'}}>
+        <button onClick={goPrev} disabled={histPos<=0||!!pendingRateCardId} className="min-h-[44px] rounded-lg bg-muted flex items-center justify-center gap-1 disabled:opacity-40"><ChevronRight className="h-4 w-4"/>السابق</button>
+        <button onClick={()=>{if(!(score.correct||score.wrong)||window.confirm('إعادة خلط الأسئلة والبدء من جديد؟')) reshuffle();}} disabled={!!pendingRateCardId} className="min-h-[44px] rounded-lg bg-muted flex items-center justify-center gap-1 disabled:opacity-40"><Shuffle className="h-4 w-4"/>إعادة الخلط</button>
+        <button onClick={()=>{clearAllHighlights();goNext();}} disabled={!!pendingRateCardId||(!isUnlimited&&distinctShown>=limit&&histPos>=history.length-1)} className={`min-h-[44px] rounded-lg flex items-center justify-center gap-1 disabled:opacity-40 ${solved?'bg-primary text-primary-foreground':'bg-muted'}`}>التالي<ChevronLeft className="h-4 w-4"/></button>
+      </nav>}
       {/* Live in-session settings overlay */}
       {showLiveSettings && (
         <MeaningQuizLiveSettings

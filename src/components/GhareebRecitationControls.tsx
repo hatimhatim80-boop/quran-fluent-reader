@@ -14,35 +14,35 @@ export function readTimedPreferences(raw: unknown): TimedPreferences {
 type Props = {
   prefs: TimedPreferences; onChange: (patch: Partial<TimedPreferences>) => void;
   status: TimedStatus; error: string; unmatched: number; activeRef: AyahRef | null;
-  ready: boolean; onPlayPause: () => void; onStop: () => void;
+  externalPlayback?: boolean; ready: boolean; onPlayPause: () => void; onStop: () => void;
 };
-export function GhareebRecitationControls({prefs, onChange, status, error, unmatched, activeRef, ready, onPlayPause, onStop}: Props) {
+export function GhareebRecitationControls({prefs, onChange, status, error, unmatched, activeRef, ready, onPlayPause, onStop, externalPlayback=false}: Props) {
   const running = status === 'playing';
   const loading = status === 'loading';
   return (
     <section className="mx-auto w-full max-w-2xl px-3 pt-2 font-arabic text-sm" aria-label="التلاوة المتزامنة مع معاني الغريب">
       <div className="rounded-xl border border-border bg-card p-2.5">
         <button type="button" aria-pressed={prefs.enabled} onClick={() => onChange({enabled: !prefs.enabled})}
-          className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-2 font-semibold ${prefs.enabled ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted'}`}>
+          className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-2 font-semibold ${prefs.enabled ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted'}`}>
           <span className="flex items-center gap-2"><Headphones className="h-4 w-4" />التلاوة مع إظهار الغريب</span>
           <span aria-hidden="true" className={`rounded-full px-2 py-0.5 text-xs ${prefs.enabled ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>{prefs.enabled ? 'مفعّل' : 'متوقف'}</span>
         </button>
         {prefs.enabled && <div className="mt-2 space-y-2">
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex min-w-32 flex-1 flex-col gap-1 text-xs text-muted-foreground">القارئ
-              <select aria-label="القارئ المتزامن" value={prefs.reciterId} onChange={e => onChange({reciterId:e.target.value})} className="min-h-10 w-full rounded-lg border border-border bg-background px-2 text-sm text-foreground">
+          <div className={externalPlayback?"grid grid-cols-[minmax(0,1fr)_minmax(72px,0.35fr)] items-end gap-2":"flex flex-wrap items-end gap-2"}>
+            <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">القارئ
+              <select aria-label="القارئ المتزامن" value={prefs.reciterId} onChange={e => onChange({reciterId:e.target.value})} className="min-h-[44px] w-full rounded-lg border border-border bg-background px-2 text-sm text-foreground">
                 {TIMED_GHAREEB_RECITERS.map(r => <option key={r.id} value={r.id}>{r.name.replace(' (توقيت الكلمات)', '')}</option>)}
               </select>
             </label>
             <label className="flex flex-col gap-1 text-xs text-muted-foreground">السرعة
-              <select aria-label="سرعة التلاوة" value={prefs.rate} onChange={e => onChange({rate:Number(e.target.value)})} className="min-h-10 rounded-lg border border-border bg-background px-2 text-sm text-foreground">
+              <select aria-label="سرعة التلاوة" value={prefs.rate} onChange={e => onChange({rate:Number(e.target.value)})} className="min-h-[44px] rounded-lg border border-border bg-background px-2 text-sm text-foreground">
                 {RATES.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
               </select>
             </label>
-            <button type="button" disabled={!ready || loading} onClick={onPlayPause} className="flex min-h-10 items-center gap-1 rounded-lg bg-primary px-3 text-primary-foreground disabled:opacity-50">
+            {!externalPlayback && <><button type="button" disabled={!ready || loading} onClick={onPlayPause} className="flex min-h-[44px] items-center gap-1 rounded-lg bg-primary px-3 text-primary-foreground disabled:opacity-50">
               {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{running ? 'إيقاف مؤقت' : status === 'paused' ? 'متابعة' : 'تشغيل'}
             </button>
-            <button type="button" disabled={status === 'idle'} onClick={onStop} aria-label="إيقاف التلاوة" title="إيقاف التلاوة" className="flex min-h-10 items-center rounded-lg border border-border px-2.5 disabled:opacity-40"><Square className="h-4 w-4"/></button>
+            <button type="button" disabled={status === 'idle'} onClick={onStop} aria-label="إيقاف التلاوة" title="إيقاف التلاوة" className="flex min-h-[44px] items-center rounded-lg border border-border px-2.5 disabled:opacity-40"><Square className="h-4 w-4"/></button></>}
           </div>
           <p className="text-xs text-muted-foreground" role="status">
             {loading ? 'جارٍ تجهيز التلاوة...' : running ? 'تظهر المعاني مع نطق الكلمات' : status === 'paused' ? 'التلاوة متوقفة مؤقتًا' : status === 'complete' ? 'انتهت تلاوة الصفحة' : 'اضغط تشغيل لتظهر المعاني مع التلاوة.'}

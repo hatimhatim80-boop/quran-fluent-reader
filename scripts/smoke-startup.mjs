@@ -45,6 +45,40 @@ try {
   assert.equal(await page.getByLabel('القارئ المتزامن').count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS: synchronized ghareeb recitation controls open and preserve reader startup');
+  const dock=page.locator('[data-ghareeb-dock]');
+  await dock.waitFor();
+  for (const width of [320,360,412,768]) {
+    await page.setViewportSize({width,height:800});
+    const layout=await dock.evaluate(el=>{
+      const outer=el.getBoundingClientRect();
+      return {count:el.querySelectorAll('button').length,valid:[...el.querySelectorAll('button')].every(b=>{const r=b.getBoundingClientRect();return r.width>=44&&r.height>=44&&r.left>=outer.left-1&&r.right<=outer.right+1&&r.left>=-1&&r.right<=innerWidth+1;})};
+    });
+    assert.deepEqual(layout,{count:8,valid:true},'reader dock must fit '+width+'px');
+  }
+  await page.setViewportSize({width:412,height:915});
+  await page.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
+  const tools=page.getByRole('dialog',{name:'أدوات القراءة'});
+  await tools.waitFor();
+  await tools.getByRole('button',{name:'الصفحة الأولى',exact:true}).waitFor();
+  await tools.getByRole('button',{name:'الصفحة الأخيرة',exact:true}).waitFor();
+  await tools.getByRole('button',{name:'وضع التركيز',exact:true}).click();
+  await page.getByRole('button',{name:'إظهار الأزرار',exact:true}).click();
+  await dock.waitFor();
+  await dock.getByRole('button',{name:'فهرس المصحف',exact:true}).click();
+  const index=page.getByRole('dialog',{name:'فهرس المصحف'});
+  await index.getByLabel(/رقم الصفحة/).fill('0');
+  await index.getByRole('button',{name:'انتقال',exact:true}).click();
+  await index.getByRole('alert').waitFor();
+  await index.getByLabel(/رقم الصفحة/).fill('4');
+  await index.getByRole('button',{name:'انتقال',exact:true}).click();
+  await index.waitFor({state:'hidden'});
+  await dock.getByRole('button',{name:/مراجعة الغريب/}).click();
+  await page.getByRole('button',{name:'إغلاق المراجعة',exact:true}).click();
+  await dock.getByRole('button',{name:'التدريب على المعنى',exact:true}).click();
+  await page.getByRole('heading',{name:'التدريب على المعنى',exact:true}).waitFor();
+  await page.getByRole('button',{name:'إغلاق',exact:true}).last().click();
+  assert.deepEqual(errors,[]);
+  console.log('PASS: reader dock fits 320, 360, 412 and 768px; tools, focus, page jump, both review setup screens');
   // Seed two independent reading sessions in the actual persistence format,
   // then navigate and reload to exercise the bundled reader.
   await page.evaluate(async()=>{

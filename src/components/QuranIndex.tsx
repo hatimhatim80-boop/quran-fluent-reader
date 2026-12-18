@@ -8,6 +8,8 @@ import { useSRSStore } from '@/stores/srsStore';
 
 interface QuranIndexProps {
   currentPage: number;
+  minPage?: number;
+  maxPage?: number;
   onNavigateToPage: (page: number) => void;
   onClose: () => void;
 }
@@ -57,7 +59,7 @@ const JUZ_DATA = [
 // Hizb data - 60 hizbs (each juz = 2 hizbs)
 const HIZB_DATA = JUZ_DATA.flatMap((juz, idx) => {
   const nextJuzPage = idx < 29 ? JUZ_DATA[idx + 1].page : 605;
-  const midPage = Math.floor((juz.page + nextJuzPage) / 2);
+  const midPage = getQuartersForJuz(juz.number).find(q=>q.quarter_in_juz===5)?.page ?? Math.floor((juz.page + nextJuzPage) / 2);
   return [
     { number: juz.number * 2 - 1, juz: juz.number, half: 1, page: juz.page },
     { number: juz.number * 2, juz: juz.number, half: 2, page: midPage },
@@ -70,7 +72,7 @@ function IndexItem({ active, onClick, number, label, subtitle, page }: {
   return (
     <button
       onClick={onClick}
-      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-arabic transition-colors ${
+      className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-arabic transition-colors ${
         active ? 'bg-primary/15 text-primary font-bold' : 'hover:bg-muted/60 text-foreground'
       }`}
     >
@@ -89,8 +91,10 @@ function IndexItem({ active, onClick, number, label, subtitle, page }: {
   );
 }
 
-export function QuranIndex({ currentPage, onNavigateToPage, onClose }: QuranIndexProps) {
+export function QuranIndex({ currentPage, minPage=1, maxPage=604, onNavigateToPage, onClose }: QuranIndexProps) {
   const [search, setSearch] = useState('');
+  const [jumpPage,setJumpPage]=useState(String(currentPage));
+  const [jumpError,setJumpError]=useState('');
   const [activeTab, setActiveTab] = useState('surahs');
   const [expandedJuz, setExpandedJuz] = useState<number | null>(null);
   const cards = useSRSStore((s) => s.cards);
@@ -104,6 +108,8 @@ export function QuranIndex({ currentPage, onNavigateToPage, onClose }: QuranInde
   }, [search]);
 
   const handleNavigate = (page: number) => {
+    if(!Number.isInteger(page)||page<minPage||page>maxPage){setJumpError(`اختر صفحة بين ${minPage} و${maxPage}`);return;}
+    setJumpError('');
     onNavigateToPage(page);
     onClose();
   };
@@ -129,15 +135,23 @@ export function QuranIndex({ currentPage, onNavigateToPage, onClose }: QuranInde
         <h2 className="font-arabic font-bold text-foreground text-sm">فهرس المصحف</h2>
         <button
           onClick={onClose}
-          className="nav-button w-7 h-7 rounded-md flex items-center justify-center"
+          aria-label="إغلاق الفهرس" className="nav-button min-h-[44px] px-3 rounded-md flex items-center justify-center gap-1 text-xs font-arabic"
         >
-          <X className="w-4 h-4" />
+          <X className="w-4 h-4" /> إغلاق
         </button>
       </div>
 
+      <form onSubmit={e=>{e.preventDefault();handleNavigate(Number(jumpPage.replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c)))));}} className="px-3 pt-3 space-y-1 font-arabic">
+        <label htmlFor="ghareeb-jump-page" className="text-xs text-muted-foreground">رقم الصفحة ({minPage}–{maxPage})</label>
+        <div className="flex gap-2">
+          <Input id="ghareeb-jump-page" inputMode="numeric" value={jumpPage} onChange={e=>{setJumpPage(e.target.value);setJumpError('');}} className="min-h-[44px] min-w-0 text-center" />
+          <button type="submit" className="min-h-[44px] px-4 rounded-lg bg-primary text-primary-foreground text-sm font-bold">انتقال</button>
+        </div>
+        {jumpError&&<p role="alert" className="text-xs text-destructive">{jumpError}</p>}
+      </form>
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col overflow-hidden">
-        <TabsList className="mx-3 mt-2 mb-1 grid grid-cols-3 h-9 shrink-0">
+        <TabsList className="mx-3 mt-2 mb-1 grid grid-cols-3 h-11 shrink-0">
           <TabsTrigger value="surahs" className="text-xs font-arabic gap-1">
             <Book className="w-3 h-3" />
             السور
@@ -160,7 +174,7 @@ export function QuranIndex({ currentPage, onNavigateToPage, onClose }: QuranInde
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="بحث عن سورة..."
-              className="h-8 text-xs font-arabic pr-8"
+              className="min-h-[44px] text-xs font-arabic pr-8"
             />
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto pb-2 space-y-0.5">
@@ -187,9 +201,10 @@ export function QuranIndex({ currentPage, onNavigateToPage, onClose }: QuranInde
               const juzMastery = computeJuzMastery(juz.number, cards, 'ghareeb');
               return (
                 <div key={juz.number} className="rounded-lg overflow-hidden border border-transparent data-[exp=true]:border-border" data-exp={isExpanded}>
-                  <button
+                  <div className="flex items-center gap-1"><button
+                    aria-expanded={isExpanded}
                     onClick={() => setExpandedJuz(isExpanded ? null : juz.number)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-arabic transition-colors ${
+                    className={`min-w-0 flex-1 min-h-[44px] flex items-center justify-between px-2 py-2.5 text-xs font-arabic transition-colors ${
                       isActive ? 'bg-primary/15 text-primary font-bold' : `hover:bg-muted/60 text-foreground ${juzMastery.bgClass}`
                     }`}
                   >
@@ -210,15 +225,10 @@ export function QuranIndex({ currentPage, onNavigateToPage, onClose }: QuranInde
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-muted-foreground">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); handleNavigate(juz.page); }}
-                        className="text-[10px] px-2 py-0.5 rounded bg-muted/60 hover:bg-muted"
-                      >
-                        ص {juz.page}
-                      </button>
                       <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                     </div>
                   </button>
+                  <button type="button" onClick={()=>handleNavigate(juz.page)} className="min-h-[44px] shrink-0 rounded bg-muted/60 hover:bg-muted px-2 text-xs font-arabic">ص {juz.page}</button></div>
                   {isExpanded && (
                     <div className="bg-muted/20 border-t border-border/50 py-1">
                       {quarters.map((q) => {

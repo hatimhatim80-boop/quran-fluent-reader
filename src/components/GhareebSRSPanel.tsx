@@ -19,6 +19,7 @@ interface GhareebSRSPanelProps {
   pageWords: GhareebWord[];
   allWords: GhareebWord[];
   currentPage: number;
+  onClose?:()=>void;
   resumeSessionId?: string | null;
   resumeMeaningQuizSessionId?: string | null;
   onNavigateToPage: (page: number) => void;
@@ -29,6 +30,7 @@ export function GhareebSRSPanel({
   pageWords,
   allWords,
   currentPage,
+  onClose,
   resumeSessionId,
   resumeMeaningQuizSessionId,
   onNavigateToPage,
@@ -370,6 +372,7 @@ export function GhareebSRSPanel({
       allowInlineResume={false}
       headerContent={
         <div className="space-y-2">
+          {onClose && <div className="flex justify-end"><Button variant="outline" className="min-h-[44px] font-arabic" onClick={onClose}>إغلاق المراجعة</Button></div>}
           {/* Stats */}
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-card border border-border rounded-lg p-3 text-center">
@@ -391,14 +394,14 @@ export function GhareebSRSPanel({
 
           {/* Import/Export */}
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" className="flex-1 gap-1 font-arabic text-xs" onClick={handleExport}>
+            <Button variant="outline" size="sm" className="flex-1 min-h-[44px] gap-1 font-arabic text-xs" onClick={handleExport}>
               <Download className="w-3 h-3" /> تصدير
             </Button>
             <Button variant="outline" size="sm" className="flex-1 gap-1 font-arabic text-xs" onClick={handleImport}>
               <Upload className="w-3 h-3" /> استيراد
             </Button>
             {totalCards > 0 && (
-              <Button variant="outline" size="sm" className="gap-1 font-arabic text-xs text-destructive" onClick={() => {
+              <Button variant="outline" size="sm" aria-label="حذف بطاقات الغريب" className="min-h-[44px] gap-1 font-arabic text-xs text-destructive" onClick={() => {
                 if (confirm('هل تريد حذف جميع بطاقات الغريب وسجلات مراجعتها فقط؟ لن تتأثر بطاقات التحفيظ.')) { clearAll('ghareeb'); toast.success('تم حذف بطاقات الغريب فقط'); }
               }}>
                 <Trash2 className="w-3 h-3" />

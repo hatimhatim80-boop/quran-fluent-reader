@@ -355,8 +355,8 @@ export function GhareebMeaningQuizSetup({
             <p className="text-[10px] text-muted-foreground">يعرض المعنى ثم تختار الكلمة من المصحف</p>
           </div>
         </div>
-        <button onClick={onClose} className="nav-button w-8 h-8 rounded-full">
-          <X className="w-4 h-4" />
+        <button onClick={onClose} className="nav-button min-h-[44px] px-3 rounded-lg flex items-center gap-1 text-xs shrink-0">
+          <X className="w-4 h-4" /> إغلاق
         </button>
       </div>
 

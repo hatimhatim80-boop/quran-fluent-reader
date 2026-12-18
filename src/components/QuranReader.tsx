@@ -10,12 +10,12 @@ import { PageView } from './PageView';
 import { MadinahPageView } from './MadinahPageView';
 import { PageEndBanner } from './PageEndBanner';
 
-import { PageNavigation } from './PageNavigation';
+import { GhareebReaderDock } from './GhareebReaderDock';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { AutoPlayControls } from './AutoPlayControls';
 import { Toolbar } from './Toolbar';
 import { QuranIndex } from './QuranIndex';
 import { DiagnosticModeBadge } from './DiagnosticModeActivator';
-import { HiddenBarsOverlay } from './HiddenBarsOverlay';
 import { FirstTimeSetupDialog } from './FirstTimeSetupDialog';
 import { GhareebSRSPanel } from './GhareebSRSPanel';
 import { useSettingsApplier } from '@/hooks/useSettingsApplier';
@@ -28,10 +28,9 @@ import { useSRSStore } from '@/stores/srsStore';
 import { useSessionsStore } from '@/stores/sessionsStore';
 import { isGhareebReading, readingBounds, pageScope, nextReadingPage } from '@/utils/ghareebSessionSafety';
 import { toast } from 'sonner';
-import { Loader2, List, SlidersHorizontal, ChevronRight, ChevronLeft, Eye, EyeOff, GraduationCap, X, Settings, RotateCcw, Target } from 'lucide-react';
+import { Loader2, ChevronRight, ChevronLeft, Eye, EyeOff, GraduationCap, X, Settings, BookOpen } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { GhareebEntryDialog, GhareebEntryResetButton } from './GhareebEntryDialog';
-import { SpeedControlWidget } from './SpeedControlWidget';
 import { SessionFontSettings } from './SessionFontSettings';
 import { GhareebSourceSettings } from './GhareebSourceSettings';
 import { GhareebMeaningQuizSetup, MeaningQuizConfig, DEFAULT_MEANING_QUIZ_CONFIG } from './GhareebMeaningQuizSetup';
@@ -389,8 +388,9 @@ export function QuranReader() {
       {showSRS && (
         <div className="fixed inset-0 z-50 flex">
           <div className="fixed inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowSRS(false)} />
-          <div className="relative z-50 w-full max-w-md h-screen bg-background border-l border-border shadow-xl overflow-auto mr-auto">
+          <div className="relative z-50 w-full max-w-md h-[100dvh] bg-background border-l border-border shadow-xl overflow-auto mr-auto">
             <GhareebSRSPanel
+              onClose={()=>setShowSRS(false)}
               pageWords={pageWords}
               allWords={allGhareebWords}
               currentPage={currentPage}
@@ -447,7 +447,7 @@ export function QuranReader() {
             className="fixed inset-0 bg-black/40 backdrop-blur-sm"
             onClick={() => setMqMode('closed')}
           />
-          <div className="relative z-50 w-full max-w-md h-screen bg-background border-l border-border shadow-xl overflow-hidden mr-auto flex flex-col">
+          <div className="relative z-50 w-full max-w-md h-[100dvh] bg-background border-l border-border shadow-xl overflow-hidden mr-auto flex flex-col">
             {mqMode === 'setup' && (
               <GhareebMeaningQuizSetup
                 allWords={allGhareebWords}
@@ -523,10 +523,10 @@ export function QuranReader() {
 
       {/* Index Sidebar */}
       {showIndex && (
-        <div className="fixed inset-0 z-40 flex sm:relative sm:inset-auto">
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm sm:hidden" onClick={() => setShowIndex(false)} />
-          <div className="relative z-50 w-72 sm:w-60 h-screen shrink-0 border-l border-border shadow-xl sm:shadow-none bg-card">
-            <QuranIndex currentPage={currentPage} onNavigateToPage={goToPage} onClose={() => setShowIndex(false)} />
+        <div className="fixed inset-0 z-40 flex">
+          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowIndex(false)} />
+          <div className="relative z-50 w-[min(92vw,22rem)] h-[100dvh] shrink-0 border-l border-border shadow-xl bg-card" role="dialog" aria-label="فهرس المصحف">
+            <QuranIndex currentPage={currentPage} minPage={bounds.start} maxPage={bounds.end} onNavigateToPage={(page)=>{setTimedNextPage(null);setShowPageEndBanner(false);goToPage(page);}} onClose={() => setShowIndex(false)} />
           </div>
         </div>
       )}
@@ -539,6 +539,7 @@ export function QuranReader() {
             <div className="max-w-2xl mx-auto px-3 py-2">
               <div className="flex items-center justify-between gap-2">
                 <Toolbar
+                  readerLayout
                   isPlaying={timedEnabled ? timed.status === 'playing' : isPlaying}
                   onPlayPause={handlePlayPause}
                   wordsCount={renderedWords.length}
@@ -553,14 +554,19 @@ export function QuranReader() {
                   onRefreshData={() => window.location.reload()}
                   onForceRebuild={() => window.location.reload()}
                 />
-                {!resolvedSessionId && <GhareebEntryResetButton onReset={() => setShowEntryDialog(true)} />}
               </div>
             </div>
           </div>
         )}
 
+        {hideBars && (
+          <div className="sticky top-0 z-30 bg-background/95 border-b border-border" style={{paddingTop:'env(safe-area-inset-top)'}}>
+            <button type="button" onClick={()=>setHideBars(false)} className="mx-auto flex min-h-[44px] items-center gap-2 px-4 text-sm font-arabic text-primary"><Eye className="h-4 w-4"/> إظهار الأزرار</button>
+          </div>
+        )}
         {timedAllowed && !hideBars && (
           <GhareebRecitationControls
+            externalPlayback
             prefs={timedPrefs}
             onChange={patch => {
               if (patch.enabled !== undefined || patch.reciterId !== undefined) {
@@ -606,196 +612,66 @@ export function QuranReader() {
           </div>
         </div>
 
-        {/* Bottom Navigation Bar */}
         {!hideBars && (
-        <div className="sticky bottom-0 z-30 bg-background/95 backdrop-blur-md border-t border-border/50" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-          <div className="max-w-2xl mx-auto px-3 py-2">
-            {/* Page navigation - always visible */}
-            <div className="flex items-center justify-between gap-1">
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => goToPage(bounds.start)}
-                  disabled={currentPage <= bounds.start}
-                  className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="الصفحة الأولى"
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </button>
-                <button
-                  onClick={prevPage}
-                  disabled={currentPage <= bounds.start}
-                  className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="الصفحة السابقة"
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {/* Index toggle */}
-                <button
-                  onClick={() => setShowIndex(!showIndex)}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
-                    showIndex ? 'bg-primary text-primary-foreground' : 'nav-button'
-                  }`}
-                  title="فهرس المصحف"
-                >
-                  <List className="w-3.5 h-3.5" />
-                </button>
-
-                {/* Controls toggle */}
-                <button
-                  onClick={() => setShowControls(!showControls)}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
-                    showControls ? 'bg-primary text-primary-foreground' : 'nav-button'
-                  }`}
-                  title="أدوات التشغيل"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                </button>
-
-                {/* SRS Review */}
-                <button
-                  onClick={() => setShowSRS(!showSRS)}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-all relative ${
-                    showSRS ? 'bg-primary text-primary-foreground' : 'nav-button'
-                  }`}
-                  title="مراجعة (أنكي)"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  {srsDueCount > 0 && (
-                    <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-destructive text-destructive-foreground text-[8px] flex items-center justify-center font-bold">
-                      {srsDueCount > 99 ? '99+' : srsDueCount}
-                    </span>
-                  )}
-                </button>
-
-                {/* Meaning → Word in Mushaf training (prominent) */}
-                <button
-                  onClick={() => setMqMode('setup')}
-                  className={`h-8 px-2.5 rounded-full flex items-center justify-center gap-1 transition-all relative ${
-                    mqMode !== 'closed' ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary hover:bg-primary/20 border border-primary/30'
-                  }`}
-                  title="التدريب على المعنى — يعرض المعنى ثم تختار الكلمة من المصحف"
-                >
-                  <Target className="w-3.5 h-3.5" />
-                  <span className="font-arabic text-[11px] font-bold">التدريب على المعنى</span>
-                </button>
-
-                {/* Tahfeez mode - navigate to /tahfeez */}
-                <button
-                  onClick={() => navigate('/tahfeez')}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-all relative nav-button`}
-                  title="بوابة التحفيظ"
-                >
-                  <GraduationCap className="w-3.5 h-3.5" />
-                  {tahfeezSelectedCount > 0 && (
-                    <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-destructive text-destructive-foreground text-[8px] flex items-center justify-center font-bold">
-                      {tahfeezSelectedCount > 99 ? '99+' : tahfeezSelectedCount}
-                    </span>
-                  )}
-                </button>
-
-                {/* Page indicator */}
-                <div className="bg-card border border-border rounded-full px-3 py-1 flex items-center gap-1">
-                  <span className="font-arabic text-sm font-bold text-foreground">{currentPage}</span>
-                  <span className="text-muted-foreground text-[10px] font-arabic">/ {totalPages}</span>
+          <div className="sticky bottom-0 z-30 bg-background/95 backdrop-blur-md border-t border-border/70 mt-auto" style={{paddingBottom:'env(safe-area-inset-bottom)'}}>
+            <div className="max-w-2xl mx-auto px-2 py-2">
+              <GhareebReaderDock page={currentPage} minPage={bounds.start} maxPage={bounds.end} totalPages={totalPages}
+                playing={timedEnabled ? timed.status==='playing' : isPlaying}
+                paused={timedEnabled ? timed.status==='paused' : !isPlaying && currentWordIndex>=0}
+                loading={timedEnabled && timed.status==='loading'}
+                canPlay={timedEnabled ? timedReady : renderedPage===currentPage && renderedWords.length>0}
+                canStop={timedEnabled ? timed.status!=='idle' : isPlaying || currentWordIndex>=0}
+                timed={timedEnabled} wordsCount={renderedWords.length} wordIndex={currentWordIndex} dueCount={srsDueCount}
+                onPrev={()=>{setTimedNextPage(null);setShowPageEndBanner(false);prevPage();}}
+                onNext={()=>{setTimedNextPage(null);setShowPageEndBanner(false);nextPage();}}
+                onIndex={()=>setShowIndex(true)} onPlayPause={handlePlayPause}
+                onStop={()=>{setShowPageEndBanner(false);setTimedNextPage(null);if(timedEnabled){timed.stop();setCurrentWordIndex(-1);}else stop();}}
+                onReview={()=>setShowSRS(true)} onQuiz={()=>setMqMode('setup')} onTools={()=>setShowControls(true)} />
+              {tahfeezMode && (
+                <div className="flex items-center justify-between flex-wrap gap-2 border-t border-border pt-2 mt-2 font-arabic text-xs">
+                  <span className="text-primary font-bold">التحديد ({tahfeezSelectedCount})</span>
+                  <button onClick={clearTahfeezSelection} disabled={!tahfeezSelectedCount} className="min-h-[44px] rounded-lg bg-muted px-3 disabled:opacity-40">مسح التحديد</button>
+                  <button onClick={()=>navigate('/tahfeez')} className="min-h-[44px] rounded-lg bg-primary text-primary-foreground px-3">بوابة التحفيظ</button>
                 </div>
-
-                {/* Hide bars toggle */}
-                <button
-                  onClick={() => setHideBars(true)}
-                  className="nav-button w-8 h-8 rounded-full flex items-center justify-center transition-all"
-                  title="إخفاء الأزرار"
-                >
-                  <EyeOff className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={nextPage}
-                  disabled={currentPage >= bounds.end}
-                  className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="الصفحة التالية"
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-                <button
-                  onClick={() => goToPage(bounds.end)}
-                  disabled={currentPage >= bounds.end}
-                  className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="الصفحة الأخيرة"
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-              </div>
+              )}
             </div>
-
-            {/* Expandable reading controls */}
-            {showControls && (
-              <div className="mt-2 pt-2 border-t border-border/50 animate-fade-in">
-                <details className="mb-3 rounded-lg border border-border bg-card/60 p-3">
-                  <summary className="cursor-pointer text-xs font-arabic text-muted-foreground list-none flex items-center gap-1">
-                    <Settings className="w-3 h-3" /> إعدادات خط الجلسة
-                  </summary>
-                  <div className="pt-3">
-                    <SessionFontSettings sessionType={activeSessionType || 'ghareeb'} compact />
-                  </div>
-                </details>
-                <details className="mb-3 rounded-lg border border-border bg-card/60 p-3">
-                  <summary className="cursor-pointer text-xs font-arabic text-muted-foreground list-none flex items-center gap-1">
-                    <Settings className="w-3 h-3" /> مصادر الكلمات والمعاني
-                  </summary>
-                  <div className="pt-3">
-                    <GhareebSourceSettings compact />
-                  </div>
-                </details>
-                {!timedEnabled && renderedWords.length > 0 && (
-                  <AutoPlayControls
-                    isPlaying={isPlaying}
-                    speed={speed}
-                    wordsCount={renderedWords.length}
-                    currentWordIndex={currentWordIndex}
-                    onPlay={play}
-                    onPause={pause}
-                    onStop={stop}
-                    onNext={nextWord}
-                    onPrev={prevWord}
-                    onSpeedChange={setSpeed}
-                  />
-                )}
-              </div>
-            )}
-
-            {/* Tahfeez selection bar */}
-            {tahfeezMode && (
-              <div className="mt-2 pt-2 border-t border-border/50 animate-fade-in flex items-center justify-between gap-2">
-                <span className="text-xs font-arabic text-primary font-bold">
-                  وضع التحفيظ ({tahfeezSelectedCount} كلمة)
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={clearTahfeezSelection}
-                    className="nav-button h-7 px-2 rounded-full flex items-center gap-1 text-xs font-arabic"
-                    disabled={tahfeezSelectedCount === 0}
-                  >
-                    <X className="w-3 h-3" />
-                    مسح
-                  </button>
-                  <button
-                    onClick={() => navigate('/tahfeez')}
-                    className="control-button h-7 px-3 rounded-full flex items-center gap-1 text-xs font-arabic"
-                  >
-                    <GraduationCap className="w-3 h-3" />
-                    بوابة التحفيظ
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
-        </div>
         )}
+        <Dialog open={showControls} onOpenChange={setShowControls}>
+          <DialogContent className="font-arabic max-h-[85dvh] w-[calc(100%-1rem)] gap-3">
+            <DialogHeader className="pe-10 text-right">
+              <DialogTitle>أدوات القراءة</DialogTitle>
+              <DialogDescription>التنقل وتخصيص عرض الغريب</DialogDescription>
+            </DialogHeader>
+            <section className="space-y-2">
+              <h3 className="text-xs text-muted-foreground font-semibold">التنقل</h3>
+              <div className="grid grid-cols-2 gap-2">
+                <button className="min-h-[44px] rounded-lg border border-border flex items-center justify-center gap-1 text-sm disabled:opacity-40" disabled={currentPage<=bounds.start} onClick={()=>{setTimedNextPage(null);setShowPageEndBanner(false);goToPage(bounds.start);setShowControls(false);}}><ChevronRight className="h-4 w-4"/>الصفحة الأولى</button>
+                <button className="min-h-[44px] rounded-lg border border-border flex items-center justify-center gap-1 text-sm disabled:opacity-40" disabled={currentPage>=bounds.end} onClick={()=>{setTimedNextPage(null);setShowPageEndBanner(false);goToPage(bounds.end);setShowControls(false);}}>الصفحة الأخيرة<ChevronLeft className="h-4 w-4"/></button>
+              </div>
+            </section>
+            {!timedEnabled && renderedWords.length>0 && <section className="rounded-lg border border-border p-3 space-y-3">
+              <h3 className="text-sm font-semibold">سرعة ظهور المعاني</h3>
+              <AutoPlayControls showPlayback={false} isPlaying={isPlaying} speed={speed} wordsCount={renderedWords.length} currentWordIndex={currentWordIndex}
+                onPlay={play} onPause={pause} onStop={stop} onNext={nextWord} onPrev={prevWord} onSpeedChange={setSpeed}/>
+            </section>}
+            <details className="rounded-lg border border-border px-3">
+              <summary className="min-h-[44px] cursor-pointer flex items-center gap-2 text-sm"><Settings className="h-4 w-4"/> إعدادات خط الجلسة</summary>
+              <div className="pb-3"><SessionFontSettings sessionType={activeSessionType || 'ghareeb'} compact/></div>
+            </details>
+            <details className="rounded-lg border border-border px-3">
+              <summary className="min-h-[44px] cursor-pointer flex items-center gap-2 text-sm"><BookOpen className="h-4 w-4"/> مصادر الكلمات والمعاني</summary>
+              <div className="pb-3"><GhareebSourceSettings compact/></div>
+            </details>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <button className="min-h-[44px] rounded-lg bg-muted flex items-center justify-center gap-2" onClick={()=>{setShowControls(false);setHideBars(true);}}><EyeOff className="h-4 w-4"/> وضع التركيز</button>
+              <button className="min-h-[44px] rounded-lg bg-muted flex items-center justify-center gap-2" onClick={()=>navigate('/sessions')}><BookOpen className="h-4 w-4"/> جلساتي</button>
+              <button className="min-h-[44px] rounded-lg bg-muted flex items-center justify-center gap-2" onClick={()=>navigate('/tahfeez')}><GraduationCap className="h-4 w-4"/> بوابة التحفيظ{tahfeezSelectedCount>0?` (${tahfeezSelectedCount})`:''}</button>
+              {!resolvedSessionId && <GhareebEntryResetButton onReset={()=>{setShowControls(false);setShowEntryDialog(true);}}/>}
+            </div>
+            <button className="min-h-[44px] bg-primary text-primary-foreground rounded-lg font-semibold" onClick={()=>setShowControls(false)}>تم</button>
+          </DialogContent>
+        </Dialog>
 
         {/* Page End Banner - shows when autoplay finishes a page */}
         <PageEndBanner
@@ -807,26 +683,6 @@ export function QuranReader() {
           isLastPage={isLastPageInRange()}
         />
 
-        {/* Floating speed control */}
-        {!timedEnabled && <SpeedControlWidget
-          value={speed}
-          onChange={(v) => setSpeed(v)}
-          label="سرعة ظهور الكلمة"
-          min={0.1}
-          max={30}
-        />}
-
-        {/* Show bars button - floating when bars are hidden, appears on double-tap for 3s */}
-        {hideBars && (
-          <HiddenBarsOverlay onShow={() => setHideBars(false)} onNextPage={nextPage} onPrevPage={prevPage} />
-        )}
-
-        {/* Footer */}
-        {!hideBars && (
-          <div className="text-center text-[9px] text-muted-foreground/50 font-arabic py-1">
-            يُحفظ تقدمك تلقائياً
-          </div>
-        )}
       </div>
     </div>
   );
