@@ -32,6 +32,7 @@ jobs:
         run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts src/utils/ghareebTimedMeaning.test.ts src/utils/ghareebSessionSafety.test.ts
       - name: Build exact web bundle
         run: |
+          node -e 'const fs=require("fs"); const p="public/updates/ota-manifest.json"; const m=JSON.parse(fs.readFileSync(p,"utf8")); m.version=process.env.VITE_OTA_BUNDLE_VERSION; fs.writeFileSync(p,JSON.stringify(m)+"\n");'
           npm run build
           rm -f dist/updates/app.zip
       - name: Check opening, meaning pauses and safe recovery
