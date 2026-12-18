@@ -25,7 +25,7 @@ let lastScrolledKey: string | null = null;
 function findBottomBarTop(scrollContainer: HTMLElement): number | null {
   // 1) Explicit data attribute
   const tagged = document.querySelector<HTMLElement>('[data-ghareeb-bottom-bar]');
-  if (tagged) return tagged.getBoundingClientRect().top;
+  if (tagged && tagged.getBoundingClientRect().height>0) return tagged.getBoundingClientRect().top;
 
   // 2) Walk up from scroll container and find fixed/sticky siblings below it
   const parent = scrollContainer.parentElement;
@@ -68,7 +68,7 @@ function getSafeAreaBottom(): number {
 
 /** Find the scroll container for a given element */
 export function findGhareebScrollParent(el: HTMLElement): HTMLElement | null {
-  const tagged = el.closest<HTMLElement>('[data-review-scroll-container="true"]');
+  const tagged = el.closest<HTMLElement>('[data-review-scroll-container="true"], [data-ghareeb-reader-scroll="true"]');
   if (tagged) return tagged;
   let node: HTMLElement | null = el.parentElement;
   while (node) {
@@ -92,22 +92,24 @@ export function ensureGhareebMeaningVisibleAboveBottomBar(
   if (!wordEl) return;
 
   const scrollContainer = findGhareebScrollParent(wordEl);
-  if (!scrollContainer) return;
+  const reader=wordEl.closest('[data-ghareeb-reader-surface]');
+  if (!scrollContainer && !reader) return;
 
   // Cooldown: don't re-scroll for same key within window
   const now = Date.now();
   if (now - lastScrollTime < SCROLL_COOLDOWN && lastScrolledKey === (wordKey || '')) return;
 
-  const scRect = scrollContainer.getBoundingClientRect();
-  const safeTop = scRect.top;
+  const scRect = scrollContainer?.getBoundingClientRect() ?? {top:0,bottom:window.innerHeight};
+  const stickyTop=reader?document.querySelector('[data-ghareeb-header]')?.getBoundingClientRect().bottom??0:0;
+  const safeTop = Math.max(0,scRect.top,stickyTop);
   const extraMargin = 14;
   const safeAreaBottom = getSafeAreaBottom();
 
   // Compute safeBottom from real bottom bar position
-  const bottomBarTop = findBottomBarTop(scrollContainer);
+  const bottomBarTop = scrollContainer?findBottomBarTop(scrollContainer):document.querySelector('[data-ghareeb-bottom-bar]')?.getBoundingClientRect().top??null;
   const safeBottom = bottomBarTop !== null
-    ? bottomBarTop - extraMargin - safeAreaBottom
-    : scRect.bottom - extraMargin; // fallback: bottom of scroll container
+    ? Math.min(scRect.bottom,window.innerHeight,bottomBarTop) - extraMargin - safeAreaBottom
+    : Math.min(scRect.bottom,window.innerHeight) - extraMargin; // fallback: bottom of scroll container
 
   // Determine the primary target to keep visible
   // Check both word and meaning, use the one that extends furthest down
@@ -159,8 +161,6 @@ export function ensureGhareebMeaningVisibleAboveBottomBar(
   lastScrollTime = now;
   lastScrolledKey = wordKey || '';
 
-  scrollContainer.scrollTo({
-    top: scrollContainer.scrollTop + delta,
-    behavior: 'smooth',
-  });
+  if(scrollContainer)scrollContainer.scrollTo({top:scrollContainer.scrollTop+delta,behavior:'smooth'});
+  else window.scrollBy({top:delta,behavior:'smooth'});
 }

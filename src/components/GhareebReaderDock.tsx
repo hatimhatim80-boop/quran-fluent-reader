@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 type Props = {
   page:number; minPage:number; maxPage:number; totalPages:number;
   playing:boolean; paused:boolean; loading:boolean; canPlay:boolean; canStop:boolean;
-  holding?:boolean; holdSeconds?:number;
+  holding?:boolean; holdSeconds?:number; recalling?:boolean;
   timed:boolean; wordsCount:number; wordIndex:number; dueCount:number;
   onPrev:()=>void;onNext:()=>void;onIndex:()=>void;onPlayPause:()=>void;onStop:()=>void;
   onReview:()=>void;onQuiz:()=>void;onTools:()=>void;
@@ -21,7 +21,7 @@ function DockButton({icon:Icon,label,description,primary,disabled,onClick,count,
   </button>;
 }
 export function GhareebReaderDock(p:Props){
-  const label=p.loading?'تحميل…':p.holding?'تابع الآن':p.playing?'توقف مؤقت':p.paused?'متابعة':'تشغيل';
+  const label=p.loading?'تحميل…':p.holding?(p.recalling?'إظهار المعنى':'تابع الآن'):p.playing?'توقف مؤقت':p.paused?'متابعة':'تشغيل';
   return <nav aria-label="أدوات قراءة الغريب" data-ghareeb-dock className="w-full max-w-2xl mx-auto font-arabic space-y-1.5" dir="rtl">
     <div className="grid grid-cols-[1fr_minmax(100px,1.3fr)_1fr] gap-1.5">
       <button type="button" title="الصفحة السابقة" aria-label="الصفحة السابقة" disabled={p.page<=p.minPage} onClick={p.onPrev} className="flex items-center justify-center gap-1 min-h-[44px] min-w-0 rounded-lg bg-muted/50 text-sm font-medium disabled:opacity-35">
@@ -36,7 +36,7 @@ export function GhareebReaderDock(p:Props){
       </button>
     </div>
     <div className="grid grid-cols-5 gap-1.5">
-      <DockButton icon={p.loading?Loader2:p.playing?Pause:Play} label={label} description={p.loading?'جارٍ تجهيز التلاوة':p.holding?'متابعة التلاوة الآن':p.playing?'إيقاف مؤقت':p.paused?'متابعة القراءة':p.timed?'تشغيل التلاوة':'تشغيل ظهور المعاني'} primary disabled={!p.canPlay||p.loading} onClick={p.onPlayPause}/>
+      <DockButton icon={p.loading?Loader2:p.playing?Pause:Play} label={label} description={p.loading?'جارٍ تجهيز التلاوة':p.holding?(p.recalling?'إظهار المعنى':'متابعة التلاوة الآن'):p.playing?'إيقاف مؤقت':p.paused?'متابعة القراءة':p.timed?'تشغيل التلاوة':'تشغيل ظهور المعاني'} primary disabled={!p.canPlay||p.loading} onClick={p.onPlayPause}/>
       <DockButton icon={Square} label="إيقاف" description={p.timed?'إيقاف التلاوة':'إيقاف القراءة'} disabled={!p.canStop} onClick={p.onStop}/>
       <DockButton icon={RotateCcw} label="مراجعة" description={p.dueCount?`مراجعة الغريب، ${p.dueCount} بطاقات مستحقة`:'مراجعة الغريب'} count={p.dueCount} onClick={p.onReview}/>
       <DockButton icon={Target} label="تدريب المعنى" description="التدريب على المعنى" onClick={p.onQuiz}/>

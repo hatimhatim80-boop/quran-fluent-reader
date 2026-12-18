@@ -26,6 +26,8 @@ interface PageViewProps {
   onWordClick: (word: GhareebWord, index: number) => void;
   onRenderedWordsChange?: (words: GhareebWord[]) => void;
   hidePageBadge?: boolean;
+  suppressMeaning?:boolean;
+  masteryByKey?: ReadonlyMap<string,'mastered'|'learning'>;
   /** Force a specific display mode (used by hybrid overlay to force lines15) */
   forceDisplayMode?: string;
 }
@@ -70,6 +72,8 @@ export function PageView({
   onWordClick,
   onRenderedWordsChange,
   hidePageBadge,
+  masteryByKey,
+  suppressMeaning=false,
   forceDisplayMode,
 }: PageViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -114,7 +118,7 @@ export function PageView({
   useEffect(() => {
     if (highlightedWordIndex < 0) return;
     const raf = requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(
+      const el = containerRef.current?.querySelector<HTMLElement>(
         `[data-ghareeb-index="${highlightedWordIndex}"]`,
       );
       if (!el) return;
@@ -127,7 +131,7 @@ export function PageView({
       ensureGhareebMeaningVisibleAboveBottomBar(el, meaningEl, `idx:${highlightedWordIndex}`);
     });
     return () => cancelAnimationFrame(raf);
-  }, [highlightedWordIndex]);
+  }, [highlightedWordIndex,meaningEnabled,hidePageBadge]);
 
   // Build surah context map
   const surahContextByLine = useMemo(() => {
@@ -465,6 +469,8 @@ export function PageView({
                   dataTokenIndex={i}
                   pageNumber={page.pageNumber}
                   wasSeen={highlightedWordIndex > sequentialIndex}
+                  mastery={masteryByKey?.get(info.word.uniqueKey)}
+                  suppressMeaning={suppressMeaning}
                   activeHighlightStyle={activeHighlightStyle}
                 >
                   {phrase}
@@ -580,7 +586,7 @@ export function PageView({
     return isLines15 
       ? <div className="quran-lines-container">{allElements}</div>
       : <div className="quran-page">{allElements}</div>;
-  }, [effectivePageText, page.pageNumber, ghareebWords, highlightedWordIndex, highlightedWordKey, meaningEnabled, disablePopover, isPlaying, onWordClick, surahContextByLine, tokenMatchMap, highlightVersion, displayMode, tahfeezMode, toggleTahfeezWord, isTahfeezSelected, rangeAnchor, setRangeAnchor, addItem, storedItems, activeHighlightStyle, isSameHighlightedWord]);
+  }, [effectivePageText, page.pageNumber, ghareebWords, highlightedWordIndex, highlightedWordKey, meaningEnabled, disablePopover, isPlaying, onWordClick, surahContextByLine, tokenMatchMap, highlightVersion, displayMode, tahfeezMode, toggleTahfeezWord, isTahfeezSelected, rangeAnchor, setRangeAnchor, addItem, storedItems, activeHighlightStyle, isSameHighlightedWord, masteryByKey,suppressMeaning]);
 
   const pageBackgroundColor = useSettingsStore((s) => (s.settings.colors as any).pageBackgroundColor || '');
   const containerBorderColor = useSettingsStore((s) => (s.settings.colors as any).containerBorderColor || '');

@@ -20,6 +20,8 @@ interface GhareebWordPopoverProps {
   dataTokenIndex?: number;
   pageNumber?: number;
   wasSeen?: boolean;
+  mastery?:'mastered'|'learning';
+  suppressMeaning?:boolean;
   extraClassName?: string;
   onExtraClick?: (e: React.MouseEvent) => void;
   activeHighlightStyle?: 'default' | 'color' | 'bg' | 'border';
@@ -38,6 +40,8 @@ export function GhareebWordPopover({
   dataTokenIndex,
   pageNumber,
   wasSeen = false,
+  mastery,
+  suppressMeaning=false,
   extraClassName,
   onExtraClick,
   activeHighlightStyle = 'default',
@@ -102,7 +106,7 @@ export function GhareebWordPopover({
     }
   }, [isHighlighted, isManualOpen]);
 
-  const isOpen = forceOpen || isManualOpen;
+  const isOpen = !suppressMeaning && (forceOpen || isManualOpen);
 
   const calculatePosition = useCallback((actualHeight?: number, actualWidth?: number) => {
     if (!wordRef.current || !containerRef.current) return null;
@@ -285,7 +289,7 @@ export function GhareebWordPopover({
 
   // Build inline styles based on the effective highlight mode
   const activeWordStyle: Record<string, string> = (() => {
-    if (!isHighlighted) return {};
+    if (!isHighlighted) return mastery?{textDecoration:'underline',textDecorationColor:mastery==='mastered'?'#15803d':'#d97706',textUnderlineOffset:'4px',textDecorationThickness:'2px'}:{};
     const hlColor = settings.colors.highlightColor || '0 85% 45%';
     const base: Record<string, string> = {
       '--ghareeb-active-color': 'hsl(var(--primary))',
@@ -335,7 +339,7 @@ export function GhareebWordPopover({
                   {word.wordText}
                 </div>
                 <div className="ghareeb-popover__meaning" style={meaningStyle}>
-                  {isSharedWord && ghareebSourceSettings.sharedMeaningMode === 'ask' && !askedSource ? (
+                  {isSharedWord && ghareebSourceSettings.sharedMeaningMode === 'ask' && !askedSource && !forceOpen ? (
                     <div className="space-y-2">
                       <div>اختر مصدر المعنى:</div>
                       <div className="flex flex-col gap-1.5">

@@ -10,6 +10,8 @@ import { PageView } from './PageView';
 import { MadinahPageView } from './MadinahPageView';
 import { PageEndBanner } from './PageEndBanner';
 
+import { GhareebReadingExtras } from './GhareebReadingExtras';
+import { readTimedCheckpoint, type TimedReadingCheckpoint } from '@/utils/ghareebTimedMeaning';
 import { GhareebReaderDock } from './GhareebReaderDock';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { AutoPlayControls } from './AutoPlayControls';
@@ -91,6 +93,8 @@ export function QuranReader() {
   const [showControls, setShowControls] = useState(false);
   const [showSRS, setShowSRS] = useState(false);
   const [hideBars, setHideBars] = useState(false);
+  const focusGestureRef=React.useRef(0);
+  const previousReadingRef=React.useRef(false);
   const [showEntryDialog, setShowEntryDialog] = useState(false);
   const [showPageEndBanner, setShowPageEndBanner] = useState(false);
   const [pinchScale, setPinchScale] = useState(1);
@@ -105,6 +109,8 @@ export function QuranReader() {
   const tahfeezSelectedCount = useTahfeezStore((s) => s.selectedWords.length);
   const clearTahfeezSelection = useTahfeezStore((s) => s.clearSelection);
   const srsDueCount = useSRSStore((s) => s.getDueCount('ghareeb'));
+  const ghareebCards=useSRSStore(s=>s.cards);
+  const masteryByKey=React.useMemo(()=>new Map(ghareebCards.filter(c=>c.type==='ghareeb'&&!c.archived).map(c=>[c.contentKey,(c.repetitions>=3&&c.interval>=7)?'mastered':'learning'] as const)),[ghareebCards]);
 
   const isMeaningQuizParam = searchParams.get('meaningQuiz') === '1';
 
@@ -220,9 +226,18 @@ export function QuranReader() {
   });
 
   const timedReady = timedEnabled && renderedPage === currentPage && !isLoading && !showSRS && mqMode === 'closed' && !tahfeezMode && !showEntryDialog;
+  const checkpointKey=readerSessionId?`ghareeb-timed-checkpoint-${readerSessionId}`:'ghareeb-timed-checkpoint-free';
+  const saveCheckpoint=useCallback((checkpoint:TimedReadingCheckpoint|null)=>{
+    try{if(checkpoint)localStorage.setItem(checkpointKey,JSON.stringify(checkpoint));else localStorage.removeItem(checkpointKey);}catch{/* progress storage unavailable */}
+  },[checkpointKey]);
+  const getCheckpoint=()=>{
+    try{return readTimedCheckpoint(JSON.parse(localStorage.getItem(checkpointKey)||'null'),currentPage,timedPrefs.reciterId);}catch{return null;}
+  };
   const timed = useGhareebTimedRecitation({
     enabled: timedReady, page: pageData, words: renderedWords,
-    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate, meaningPauseSeconds:timedPrefs.meaningPauseSeconds,
+    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate, meaningPauseSeconds:timedPrefs.meaningPauseSeconds, smartPause:timedPrefs.smartPause,studyMode:timedPrefs.studyMode,meaningOffsetMs:timedPrefs.meaningOffsetMs,
+    needsReview:index=>masteryByKey.get(renderedWords[index]?.uniqueKey)!=='mastered',
+    onCheckpoint:saveCheckpoint,checkpointScope:checkpointKey,
     onMeaning: index => { if (index >= 0) setCurrentWordIndex(index); },
     onPageComplete: () => {
       const cur = currentPageRef.current;
@@ -244,6 +259,24 @@ export function QuranReader() {
     }
   }, [timedNextPage, currentPage, timedReady, timed.start]);
   useEffect(()=>{if(showSRS || mqMode!=='closed' || showEntryDialog || isLoading){pause();setTimedNextPage(null);}},[showSRS,mqMode,showEntryDialog,isLoading,pause]);
+  const readingActive=timedEnabled?(timed.status==='playing'||timed.status==='holding'||timed.status==='loading'||timedNextPage!==null):isPlaying;
+  useEffect(()=>{
+    if(readingActive&&!previousReadingRef.current&&timedPrefs.focusOnPlay&&!tahfeezMode)setHideBars(true);
+    if(!readingActive&&previousReadingRef.current)setHideBars(false);
+    previousReadingRef.current=readingActive;
+  },[readingActive,timedPrefs.focusOnPlay,tahfeezMode]);
+  useEffect(()=>{
+    if(!hideBars)return;
+    const reveal=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();setHideBars(false);}};
+    window.addEventListener('keydown',reveal);return()=>window.removeEventListener('keydown',reveal);
+  },[hideBars]);
+  useEffect(()=>{
+    if(!readingActive||hideBars||!timedPrefs.focusOnPlay||showControls||showIndex||showSRS||showEntryDialog||mqMode!=='closed'||tahfeezMode)return;
+    let timer:ReturnType<typeof setTimeout>;
+    const restart=()=>{clearTimeout(timer);timer=setTimeout(()=>setHideBars(true),7000);};
+    restart();document.addEventListener('pointerdown',restart);document.addEventListener('keydown',restart);
+    return()=>{clearTimeout(timer);document.removeEventListener('pointerdown',restart);document.removeEventListener('keydown',restart);};
+  },[readingActive,hideBars,timedPrefs.focusOnPlay,showControls,showIndex,showSRS,showEntryDialog,mqMode,tahfeezMode]);
   useKeepAwake(keepScreenAwake && (isPlaying || timed.status === 'playing' || timed.status === 'holding'));
 
   const handleRenderedWordsChange = useCallback((words: GhareebWord[]) => {
@@ -268,11 +301,11 @@ export function QuranReader() {
       if (timed.status === 'playing') timed.pause();
       else if (timed.status === 'paused' || timed.status === 'holding') void timed.resume();
       else if (timed.status === 'loading') timed.stop();
-      else if (timedReady) void timed.start();
+      else if (timedReady) void timed.start(getCheckpoint());
       return;
     }
     if(isPlaying) pause(); else if(currentWordIndex>=0 && currentWordIndex<renderedWords.length) resume(); else play();
-  }, [isPlaying, play, pause, resume, currentWordIndex, renderedWords.length, timedEnabled, timedReady, timed.status, timed.pause, timed.resume, timed.stop, timed.start]);
+  }, [isPlaying, play, pause, resume, currentWordIndex, renderedWords.length, timedEnabled, timedReady, timed.status, timed.pause, timed.resume, timed.stop, timed.start, currentPage,checkpointKey,timedPrefs.reciterId]);
 
   // ── Banner action handlers ────────────────────────────────────────────────
   const handleBannerRepeat = useCallback(() => {
@@ -302,6 +335,7 @@ export function QuranReader() {
     if (!el) return;
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
+        focusGestureRef.current=Date.now();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         pinchRef.current = { startDist: Math.hypot(dx, dy), startScale: pinchScale };
@@ -334,6 +368,8 @@ export function QuranReader() {
         const absDx = Math.abs(dx);
         // Require: horizontal > 60px, faster than 400ms, and more horizontal than vertical
         if (absDx > 60 && elapsed < 400 && absDx > dy * 1.5) {
+          focusGestureRef.current=Date.now();
+          setTimedNextPage(null);setShowPageEndBanner(false);
           // RTL: swipe left = next page, swipe right = prev page (reversed for RTL)
           if (dx < 0) nextPage();
           else prevPage();
@@ -376,11 +412,11 @@ export function QuranReader() {
     );
   }
 
-  const meaningActive = timedEnabled ? timed.activeIndex >= 0 : isPlaying || currentWordIndex >= 0;
+  const meaningActive = timedEnabled ? timed.activeIndex >= 0 && !timed.recalling : isPlaying || currentWordIndex >= 0;
 
   return (
-    <div className="bg-background flex min-h-screen" dir="rtl" ref={contentRef}>
-      <DiagnosticModeBadge />
+    <div className={`bg-background flex ${hideBars?"h-[100dvh] overflow-hidden":"min-h-screen"}`} data-ghareeb-focus={hideBars?"true":"false"} dir="rtl" ref={contentRef}>
+      {!hideBars&&<DiagnosticModeBadge />}
       <FirstTimeSetupDialog open={showFirstTimeSetup} onClose={() => setShowFirstTimeSetup(false)} />
       <GhareebEntryDialog open={showEntryDialog} onClose={() => setShowEntryDialog(false)} onApply={page=>{if(page!==undefined)goToPage(page);}} />
 
@@ -559,11 +595,6 @@ export function QuranReader() {
           </div>
         )}
 
-        {hideBars && (
-          <div className="sticky top-0 z-30 bg-background/95 border-b border-border" style={{paddingTop:'env(safe-area-inset-top)'}}>
-            <button type="button" onClick={()=>setHideBars(false)} className="mx-auto flex min-h-[44px] items-center gap-2 px-4 text-sm font-arabic text-primary"><Eye className="h-4 w-4"/> إظهار الأزرار</button>
-          </div>
-        )}
         {timedAllowed && !hideBars && (
           <GhareebRecitationControls
             externalPlayback
@@ -575,7 +606,8 @@ export function QuranReader() {
               saveTimedPrefs(patch);
             }}
             status={timed.status}
-            holdSeconds={timed.holdSeconds}
+            holdSeconds={timed.holdSeconds} recalling={timed.recalling}
+            recalling={timed.recalling}
             error={timed.error}
             unmatched={timed.unmatched}
             activeRef={timed.activeRef}
@@ -584,18 +616,25 @@ export function QuranReader() {
             onStop={() => { setTimedNextPage(null); timed.stop(); setCurrentWordIndex(-1); }}
           />
         )}
-        {readingSession && <div className="mx-auto w-full max-w-2xl px-3 pt-1 font-arabic text-xs text-muted-foreground" role="status">{routeSession?.name} · ص {bounds.start}–{bounds.end}</div>}
+        {readingSession && !hideBars && <div className="mx-auto w-full max-w-2xl px-3 pt-1 font-arabic text-xs text-muted-foreground" role="status">{routeSession?.name} · ص {bounds.start}–{bounds.end}</div>}
         {/* Page Content */}
         <div
-          className="w-full max-w-2xl mx-auto px-1 sm:px-3 py-2 sm:py-6"
+          className={hideBars?"w-full max-w-2xl mx-auto flex-1 min-h-0 overflow-y-auto overscroll-contain px-0":"w-full max-w-2xl mx-auto px-1 sm:px-3 py-2 sm:py-6"}
           ref={pageContentRef}
+          data-ghareeb-reader-surface="true"
+          data-ghareeb-reader-scroll={hideBars?'true':undefined}
+          aria-label={hideBars?'صفحة المصحف، المس الصفحة لإظهار الأزرار':undefined}
+          tabIndex={hideBars?0:undefined}
+          onClickCapture={e=>{if(hideBars&&Date.now()-focusGestureRef.current>350){e.preventDefault();e.stopPropagation();setHideBars(false);}}}
+          onKeyDown={e=>{if(hideBars&&(e.key==='Enter'||e.key===' '||e.key==='Escape')){e.preventDefault();setHideBars(false);}}}
+          style={hideBars?{paddingTop:'env(safe-area-inset-top)',paddingBottom:'env(safe-area-inset-bottom)'}:undefined}
         >
-          {settings.debugMode && isPlaying && (
+          {!hideBars && settings.debugMode && isPlaying && (
             <div className="fixed top-16 right-4 z-50 bg-black/80 text-white text-xs px-3 py-2 rounded-lg font-mono">
               Running {currentWordIndex + 1} / {renderedWords.length}
             </div>
           )}
-          <AutoPlayDebugPanel visible={!!settings.debugMode} />
+          {!hideBars&&<AutoPlayDebugPanel visible={!!settings.debugMode} />}
 
           <div style={{ transform: pinchScale !== 1 ? `scale(${pinchScale})` : undefined, transformOrigin: 'center center', transition: 'transform 0.1s ease-out' }}>
             {pageData ? (
@@ -607,14 +646,16 @@ export function QuranReader() {
                 isPlaying={timedEnabled ? timed.status === 'playing' || timed.status === 'paused' || timed.status === 'holding' : isPlaying}
                 onWordClick={handleWordClick}
                 onRenderedWordsChange={handleRenderedWordsChange}
-                hidePageBadge={false}
+                hidePageBadge={hideBars}
+                masteryByKey={timedPrefs.masteryColors?masteryByKey:undefined}
+                suppressMeaning={timedEnabled&&timed.recalling}
               />
             ) : null}
           </div>
         </div>
 
         {!hideBars && (
-          <div className="sticky bottom-0 z-30 bg-background/95 backdrop-blur-md border-t border-border/70 mt-auto" style={{paddingBottom:'env(safe-area-inset-bottom)'}}>
+          <div data-ghareeb-bottom-bar className="sticky bottom-0 z-30 bg-background/95 backdrop-blur-md border-t border-border/70 mt-auto" style={{paddingBottom:'env(safe-area-inset-bottom)'}}>
             <div className="max-w-2xl mx-auto px-2 py-2">
               <GhareebReaderDock page={currentPage} minPage={bounds.start} maxPage={bounds.end} totalPages={totalPages}
                 playing={timedEnabled ? timed.status==='playing' : isPlaying}
@@ -641,10 +682,26 @@ export function QuranReader() {
         )}
         <Dialog open={showControls} onOpenChange={setShowControls}>
           <DialogContent className="font-arabic max-h-[85dvh] w-[calc(100%-1rem)] gap-3">
+
             <DialogHeader className="pe-10 text-right">
               <DialogTitle>أدوات القراءة</DialogTitle>
               <DialogDescription>التنقل وتخصيص عرض الغريب</DialogDescription>
             </DialogHeader>
+            <section className="rounded-lg border border-border p-2 space-y-1">
+              <label className="flex items-center justify-between min-h-[44px] gap-2 text-sm">إخفاء الأزرار تلقائيًا عند القراءة<input type="checkbox" aria-label="إخفاء الأزرار تلقائيًا عند القراءة" checked={timedPrefs.focusOnPlay} onChange={e=>saveTimedPrefs({focusOnPlay:e.target.checked})} className="w-5 h-5 accent-primary"/></label>
+              <p className="text-xs text-muted-foreground">المس صفحة المصحف لإظهار الأزرار مجددًا.</p>
+              <label className="flex items-center justify-between min-h-[44px] gap-2 text-sm">تمييز الكلمات بحسب الإتقان<input type="checkbox" aria-label="تمييز الكلمات بحسب الإتقان" checked={timedPrefs.masteryColors} onChange={e=>saveTimedPrefs({masteryColors:e.target.checked})} className="w-5 h-5 accent-primary"/></label>
+              {timedPrefs.masteryColors&&<p className="text-xs text-muted-foreground"><span className="text-green-700">خط أخضر: متقنة</span> · <span className="text-orange-600">خط برتقالي: قيد المراجعة</span></p>}
+            </section>
+            {timedEnabled&&<section className="rounded-lg border border-border p-2 space-y-2">
+              <h3 className="text-xs text-muted-foreground font-semibold">إعادة التلاوة</h3>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button disabled={!timed.canReplayWord} onClick={()=>{if(timed.repeat('word')){setShowControls(false);if(timedPrefs.focusOnPlay)setHideBars(true);}else toast.info('لا يوجد توقيت مؤكد للكلمة الحالية');}} className="min-h-[44px] rounded-lg bg-muted disabled:opacity-40">إعادة الكلمة</button>
+                <button disabled={!timed.activeRef||timed.status==='loading'} onClick={()=>{if(timed.repeat('ayah')){setShowControls(false);if(timedPrefs.focusOnPlay)setHideBars(true);}}} className="min-h-[44px] rounded-lg bg-muted disabled:opacity-40">إعادة الآية</button>
+                <button disabled={!timedReady} onClick={()=>{saveCheckpoint(null);setShowControls(false);if(timedPrefs.focusOnPlay)setHideBars(true);void timed.start();}} className="col-span-2 min-h-[44px] rounded-lg bg-muted disabled:opacity-40">التلاوة من بداية الصفحة</button>
+              </div>
+            </section>}
+            <GhareebReadingExtras page={currentPage} bounds={bounds} sessionId={readerSessionId} word={renderedWords[timed.activeIndex>=0?timed.activeIndex:currentWordIndex]} allWords={allGhareebWords} reciterId={timedPrefs.reciterId} onReciterChange={id=>{timed.stop();setTimedNextPage(null);saveTimedPrefs({reciterId:id});}}/>
             <section className="space-y-2">
               <h3 className="text-xs text-muted-foreground font-semibold">التنقل</h3>
               <div className="grid grid-cols-2 gap-2">
@@ -677,7 +734,7 @@ export function QuranReader() {
 
         {/* Page End Banner - shows when autoplay finishes a page */}
         <PageEndBanner
-          visible={showPageEndBanner && !timedEnabled}
+          visible={showPageEndBanner && !timedEnabled && !hideBars}
           onRepeat={handleBannerRepeat}
           onNextPage={handleBannerNextPage}
           onRevealAll={handleBannerRevealAll}

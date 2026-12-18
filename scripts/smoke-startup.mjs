@@ -71,7 +71,11 @@ try {
   await tools.getByRole('button',{name:'الصفحة الأولى',exact:true}).waitFor();
   await tools.getByRole('button',{name:'الصفحة الأخيرة',exact:true}).waitFor();
   await tools.getByRole('button',{name:'وضع التركيز',exact:true}).click();
-  await page.getByRole('button',{name:'إظهار الأزرار',exact:true}).click();
+  await page.locator('[data-ghareeb-focus="true"]').waitFor();
+  assert.equal(await dock.count(),0);
+  assert.equal(await page.locator('[data-ghareeb-header]').count(),0);
+  assert.equal(await page.getByRole('button',{name:'إظهار الأزرار',exact:true}).count(),0);
+  await page.locator('[data-ghareeb-reader-surface]').click({position:{x:8,y:8}});
   await dock.waitFor();
   await dock.getByRole('button',{name:'فهرس المصحف',exact:true}).click();
   const index=page.getByRole('dialog',{name:'فهرس المصحف'});
@@ -130,7 +134,7 @@ try {
   await timedPage.addInitScript(({durations})=>{
     localStorage.setItem('quran-app-setup-done','1');
     localStorage.setItem('quran-app-ghareeb-progress',JSON.stringify({currentPage:2,currentWordIndex:-1}));
-    localStorage.setItem('ghareeb-timed-preferences',JSON.stringify({enabled:true,reciterId:'timed-husary',rate:1,meaningPauseSeconds:2}));
+    localStorage.setItem('ghareeb-timed-preferences',JSON.stringify({enabled:true,reciterId:'timed-husary',rate:1,meaningPauseSeconds:2,focusOnPlay:false}));
     window.__timedPlayCount=0;
     window.Audio=class MockAudio extends EventTarget{
       constructor(){super();this.paused=true;this.ended=false;this.currentTime=0;this.playbackRate=1;this._src='';this.duration=20;}
@@ -174,6 +178,20 @@ try {
   assert.equal(await timedPage.evaluate(()=>window.__timedPlayCount),stopped);
   assert.equal(await timedPage.evaluate(()=>window.__timedAudio.paused),true);
   await playButton.waitFor();
+  const savedCheckpoint=await timedPage.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-checkpoint-free')||'null'));
+  assert.equal(savedCheckpoint.page,2);assert.equal(savedCheckpoint.reciterId,'timed-husary');
+  // Enable automatic focus and verify that not even a restore button remains.
+  await timedPage.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
+  await timedPage.getByLabel('إخفاء الأزرار تلقائيًا عند القراءة').check();
+  await timedPage.getByRole('button',{name:'تم',exact:true}).click();
+  await playButton.click();
+  await timedPage.locator('[data-ghareeb-focus="true"]').waitFor();
+  assert.equal(await timedPage.locator('[data-ghareeb-dock]').count(),0);
+  assert.equal(await timedPage.locator('[data-ghareeb-header]').count(),0);
+  assert.equal(await timedPage.getByRole('button',{name:/التلاوة مع إظهار الغريب/}).count(),0);
+  await timedPage.locator('[data-ghareeb-reader-surface]').click({position:{x:8,y:8}});
+  await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
+  console.log('PASS: automatic page-only focus, tap to restore, saved checkpoint and safe stop');
   assert.deepEqual(errors,[]);
   await timedContext.close();
   console.log('PASS: immediate continue and stop cancel the outstanding meaning pause');

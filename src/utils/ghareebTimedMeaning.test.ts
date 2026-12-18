@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseTanzilAyahWords, findUniquePhrase, buildMeaningWindows, meaningIndexAt, buildMeaningPausePoints, advanceMeaningPause,normalizeMeaningPauseSeconds, type TimingMap } from './ghareebTimedMeaning';
+import { parseTanzilAyahWords, findUniquePhrase, buildMeaningWindows, meaningIndexAt, buildMeaningPausePoints, advanceMeaningPause,normalizeMeaningPauseSeconds, smartMeaningSeconds,normalizeMeaningOffset,normalizeStudyMode,readTimedCheckpoint, type TimingMap } from './ghareebTimedMeaning';
 import type { GhareebWord } from '@/types/quran';
 const word = (text: string, ayah = 2, surah = 2): GhareebWord => ({
   wordText: text, meaning: 'معنى', surahName: 'البقرة', surahNumber: surah, verseNumber: ayah,
@@ -74,5 +74,39 @@ describe('optional timed meaning pauses',()=>{
     for(const bad of [undefined,null,-1,31,1.5,'3',NaN,Infinity]) expect(normalizeMeaningPauseSeconds(bad)).toBe(0);
     expect(normalizeMeaningPauseSeconds(3)).toBe(3);
     expect(normalizeMeaningPauseSeconds(30)).toBe(30);
+  });
+});
+
+describe('reading enhancement safety',()=>{
+  it('adapts meaning pause to text length with bounds',()=>{
+    expect(smartMeaningSeconds('معنى قصير')).toBe(2);
+    expect(smartMeaningSeconds('هذه العبارة لها شرح أطول يحتاج وقتا كافيا لقراءته وفهمه')).toBeGreaterThan(3);
+    expect(smartMeaningSeconds('كلمة '.repeat(500))).toBe(30);
+    expect(smartMeaningSeconds('كلمة',5)).toBe(5);
+  });
+  it('validates mode, synchronization offset, and restores checkpoints only for the same page and recording',()=>{
+    expect(normalizeStudyMode('invalid')).toBe('listen');
+    expect(normalizeStudyMode('recall')).toBe('recall');
+    expect(normalizeMeaningOffset(1199)).toBe(1000);
+    expect(normalizeMeaningOffset(-200)).toBe(-200);
+    const c={page:2,reciterId:'timed-husary',surah:2,ayah:2,startMs:1000};
+    expect(readTimedCheckpoint(c,2,'timed-husary')).toEqual(c);
+    expect(readTimedCheckpoint(c,3,'timed-husary')).toBeNull();
+    expect(readTimedCheckpoint(c,2,'timed-afasy')).toBeNull();
+    expect(readTimedCheckpoint({...c,startMs:-1},2,'timed-husary')).toBeNull();
+  });
+});
+
+import { readGhareebBackup, mergeMissing } from './ghareebBackup';
+describe('Ghareeb backup safety',()=>{
+  const empty={format:'qfr-ghareeb-v1',createdAt:'2026-12-18',sessions:[],groups:[],reviews:[],cards:[],reviewLogs:[],progress:{}};
+  it('validates a scoped backup and prevents import into unrelated storage',()=>{
+    expect(readGhareebBackup(JSON.stringify(empty))).toEqual(empty);
+    expect(()=>readGhareebBackup(JSON.stringify({...empty,progress:{'quran-app-settings':'{}'}}))).toThrow();
+    expect(()=>readGhareebBackup(JSON.stringify({...empty,sessions:[{id:'x',type:'tahfeez'}]}))).toThrow();
+    expect(()=>readGhareebBackup(JSON.stringify({...empty,progress:{'quran-app-ghareeb-progress':'{"currentPage":999,"currentWordIndex":0}'}}))).toThrow();
+  });
+  it('keeps existing records and never duplicates ids',()=>{
+    expect(mergeMissing([{id:'a',name:'existing'}],[{id:'a',name:'backup'},{id:'b',name:'new'},{id:'b',name:'duplicate'}])).toEqual([{id:'a',name:'existing'},{id:'b',name:'new'}]);
   });
 });

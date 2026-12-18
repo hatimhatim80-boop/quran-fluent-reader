@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { toast } from 'sonner';
 import {
+  TIMED_GHAREEB_RECITERS,
   KFGQPC_RECITERS,
   CDN_RECITERS,
   AyahDownloadJob,
@@ -32,6 +33,7 @@ import { getPageAyahRefs, AyahRef } from '@/utils/pageAyahRefs';
 interface QuranAudioManagerProps {
   /** Pages covered by the current session — the scope shown as "downloaded". */
   pages: number[];
+  timedOnly?:boolean;
   reciterId: string;
   onReciterChange: (id: string) => void;
 }
@@ -39,7 +41,7 @@ interface QuranAudioManagerProps {
 const mb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} م.ب`;
 
 /** إدارة التلاوة الصوتية — تنزيل التلاوة إلى الجهاز للعمل بدون إنترنت. */
-export function QuranAudioManager({ pages, reciterId, onReciterChange }: QuranAudioManagerProps) {
+export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly=false }: QuranAudioManagerProps) {
   const reciter = getReciter(reciterId);
   const isPackage = reciter.kind === 'package';
 
@@ -147,7 +149,7 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange }: QuranAu
     <div className="space-y-2.5 rounded-lg border border-border p-2.5 font-arabic" dir="rtl">
       <p className="text-xs font-bold text-foreground">إدارة التلاوة الصوتية</p>
 
-      <div className="space-y-1">
+      {timedOnly ? <div className="flex flex-wrap gap-1.5">{TIMED_GHAREEB_RECITERS.map(reciterButton)}</div>:<><div className="space-y-1">
         <p className="text-[11px] text-muted-foreground">تلاوات مجمع الملك فهد لطباعة المصحف الشريف</p>
         <div className="flex flex-wrap gap-1.5">{KFGQPC_RECITERS.map(reciterButton)}</div>
       </div>
@@ -155,7 +157,7 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange }: QuranAu
       <div className="space-y-1">
         <p className="text-[11px] text-muted-foreground">تلاوات آية بآية من مصادر أخرى</p>
         <div className="flex flex-wrap gap-1.5">{CDN_RECITERS.map(reciterButton)}</div>
-      </div>
+      </div></>}
 
       <div className="rounded-md bg-muted/40 p-2 space-y-0.5">
         <p className="text-[11px] text-foreground">القارئ: {reciter.name}</p>

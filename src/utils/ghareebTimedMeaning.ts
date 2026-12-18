@@ -107,3 +107,22 @@ export function advanceMeaningPause(points:readonly MeaningPausePoint[], cursor:
   }
   return {cursor:next,point};
 }
+
+export type GhareebStudyMode='listen'|'memorize'|'recall'|'review';
+export function normalizeStudyMode(value:unknown):GhareebStudyMode {
+  return value==='memorize'||value==='recall'||value==='review'?value:'listen';
+}
+export function normalizeMeaningOffset(value:unknown):number {
+  return typeof value==='number'&&Number.isFinite(value)?Math.max(-1000,Math.min(1000,Math.round(value/100)*100)):0;
+}
+/** Estimate a comfortable reading interval from the definition, not the Quranic text. */
+export function smartMeaningSeconds(meaning:string,minimum=2):number {
+  const n=meaning.trim().split(/\s+/).filter(Boolean).length;
+  return Math.min(30,Math.max(minimum,2,Math.ceil(n/2.5)+1));
+}
+export type TimedReadingCheckpoint={page:number;reciterId:string;surah:number;ayah:number;startMs:number};
+export function readTimedCheckpoint(value:unknown,page:number,reciterId:string):TimedReadingCheckpoint|null {
+  if(!value||typeof value!=='object')return null;
+  const p=value as Partial<TimedReadingCheckpoint>;
+  return p.page===page&&p.reciterId===reciterId&&Number.isInteger(p.surah)&&p.surah!>=1&&p.surah!<=114&&Number.isInteger(p.ayah)&&p.ayah!>=1&&Number.isFinite(p.startMs)&&p.startMs!>=0&&p.startMs!<=600000?p as TimedReadingCheckpoint:null;
+}

@@ -1,25 +1,26 @@
 import { Headphones, Pause, Play, Square, Timer } from 'lucide-react';
 import { TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 import type { TimedStatus } from '@/hooks/useGhareebTimedRecitation';
-import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds } from '@/utils/ghareebTimedMeaning';
+import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds, normalizeStudyMode, normalizeMeaningOffset, type GhareebStudyMode } from '@/utils/ghareebTimedMeaning';
 import type { AyahRef } from '@/utils/pageAyahRefs';
 
-export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number };
+export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number; focusOnPlay:boolean; smartPause:boolean; studyMode:GhareebStudyMode; meaningOffsetMs:number; masteryColors:boolean };
 const RATES = [0.75, 1, 1.25];
 export function readTimedPreferences(raw: unknown): TimedPreferences {
   const obj = raw && typeof raw === 'object' ? raw as Partial<TimedPreferences> : {};
   return {enabled: obj.enabled === true,
     reciterId: TIMED_GHAREEB_RECITERS.some(r => r.id === obj.reciterId) ? obj.reciterId! : 'timed-husary',
     rate: RATES.includes(obj.rate ?? 1) ? obj.rate ?? 1 : 1,
-    meaningPauseSeconds:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds)};
+    meaningPauseSeconds:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds),focusOnPlay:obj.focusOnPlay!==false,smartPause:obj.smartPause===true,studyMode:normalizeStudyMode(obj.studyMode),meaningOffsetMs:normalizeMeaningOffset(obj.meaningOffsetMs),masteryColors:obj.masteryColors===true};
 }
 type Props = {
   prefs: TimedPreferences; onChange: (patch: Partial<TimedPreferences>) => void;
   holdSeconds?: number;
+  recalling?:boolean;
   status: TimedStatus; error: string; unmatched: number; activeRef: AyahRef | null;
   externalPlayback?: boolean; ready: boolean; onPlayPause: () => void; onStop: () => void;
 };
-export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=0, error, unmatched, activeRef, ready, onPlayPause, onStop, externalPlayback=false}: Props) {
+export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=0, recalling=false, error, unmatched, activeRef, ready, onPlayPause, onStop, externalPlayback=false}: Props) {
   const running = status === 'playing';
   const loading = status === 'loading';
   return (
@@ -47,6 +48,23 @@ export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=
             </button>
             <button type="button" disabled={status === 'idle'} onClick={onStop} aria-label="إيقاف التلاوة" title="إيقاف التلاوة" className="flex min-h-[44px] items-center rounded-lg border border-border px-2.5 disabled:opacity-40"><Square className="h-4 w-4"/></button></>}
           </div>
+          <details className="rounded-lg border border-border px-2">
+            <summary className="min-h-[44px] flex items-center text-xs font-semibold cursor-pointer">طريقة القراءة والتوقيت</summary>
+            <div className="space-y-2 pb-2">
+              <label className="flex items-center justify-between gap-2 text-xs">طريقة القراءة
+                <select aria-label="طريقة قراءة الغريب" value={prefs.studyMode} onChange={e=>onChange({studyMode:normalizeStudyMode(e.target.value)})} className="min-h-[44px] min-w-0 rounded-lg bg-background border border-border text-sm px-2">
+                  <option value="listen">استماع وفهم</option><option value="memorize">حفظ المعاني</option><option value="recall">اختبار النفس</option><option value="review">مراجعة غير المتقن</option>
+                </select>
+              </label>
+              <label className="flex items-center justify-between gap-2 text-xs min-h-[44px]">وقفة ذكية بحسب طول المعنى<input type="checkbox" aria-label="وقفة ذكية بحسب طول المعنى" checked={prefs.smartPause} onChange={e=>onChange({smartPause:e.target.checked})} className="w-5 h-5 accent-primary"/></label>
+              <label className="flex flex-wrap items-center justify-between gap-2 text-xs">ضبط توقيت ظهور المعنى
+                <select aria-label="ضبط توقيت ظهور المعنى" value={prefs.meaningOffsetMs} onChange={e=>onChange({meaningOffsetMs:Number(e.target.value)})} className="min-h-[44px] rounded-lg border border-border bg-background px-2">
+                  {[-1000,-500,-200,-100,0,100,200,500,1000].map(ms=><option key={ms} value={ms}>{ms===0?'مطابق للتلاوة':`${ms<0?'تقديم':'تأخير'} ${Math.abs(ms)} مللي ثانية`}</option>)}
+                </select>
+              </label>
+              <p className="text-[10px] text-muted-foreground">ضبط العرض فقط، والوقفة عند نهاية النطق الموثقة.</p>
+            </div>
+          </details>
           <label className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-2 py-1">
             <span className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground"><Timer className="h-4 w-4 shrink-0 text-primary"/> التوقف عند المعنى</span>
             <select aria-label="مدة التوقف عند المعنى" value={prefs.meaningPauseSeconds} onChange={e=>onChange({meaningPauseSeconds:Number(e.target.value)})} className="min-h-[44px] max-w-[48%] rounded-lg border border-border bg-background px-2 text-sm text-foreground">
@@ -54,7 +72,7 @@ export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=
             </select>
           </label>
           <p className={`text-xs ${status==='holding'?'text-primary font-bold':'text-muted-foreground'}`} role="status" data-ghareeb-timed-status={status}>
-            {status==='holding'&&`وقفة لقراءة المعنى (${holdSeconds} ث) · متابعة تلقائية.`}
+            {status==='holding'&&(recalling?`تذكّر المعنى (${holdSeconds} ث) · سيظهر تلقائيًا.`:`وقفة لقراءة المعنى (${holdSeconds} ث) · متابعة تلقائية.`)}
 
             {status==='holding'?'':loading ? 'جارٍ تجهيز التلاوة...' : running ? 'تظهر المعاني مع نطق الكلمات' : status === 'paused' ? 'التلاوة متوقفة مؤقتًا' : status === 'complete' ? 'انتهت تلاوة الصفحة' : 'اضغط تشغيل لتظهر المعاني مع التلاوة.'}
             {activeRef && ` · الآية ${activeRef.ayah}`}
