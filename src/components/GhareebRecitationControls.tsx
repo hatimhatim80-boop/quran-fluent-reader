@@ -1,22 +1,25 @@
-import { Headphones, Pause, Play, Square } from 'lucide-react';
+import { Headphones, Pause, Play, Square, Timer } from 'lucide-react';
 import { TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 import type { TimedStatus } from '@/hooks/useGhareebTimedRecitation';
+import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds } from '@/utils/ghareebTimedMeaning';
 import type { AyahRef } from '@/utils/pageAyahRefs';
 
-export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number };
+export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number };
 const RATES = [0.75, 1, 1.25];
 export function readTimedPreferences(raw: unknown): TimedPreferences {
   const obj = raw && typeof raw === 'object' ? raw as Partial<TimedPreferences> : {};
   return {enabled: obj.enabled === true,
     reciterId: TIMED_GHAREEB_RECITERS.some(r => r.id === obj.reciterId) ? obj.reciterId! : 'timed-husary',
-    rate: RATES.includes(obj.rate ?? 1) ? obj.rate ?? 1 : 1};
+    rate: RATES.includes(obj.rate ?? 1) ? obj.rate ?? 1 : 1,
+    meaningPauseSeconds:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds)};
 }
 type Props = {
   prefs: TimedPreferences; onChange: (patch: Partial<TimedPreferences>) => void;
+  holdSeconds?: number;
   status: TimedStatus; error: string; unmatched: number; activeRef: AyahRef | null;
   externalPlayback?: boolean; ready: boolean; onPlayPause: () => void; onStop: () => void;
 };
-export function GhareebRecitationControls({prefs, onChange, status, error, unmatched, activeRef, ready, onPlayPause, onStop, externalPlayback=false}: Props) {
+export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=0, error, unmatched, activeRef, ready, onPlayPause, onStop, externalPlayback=false}: Props) {
   const running = status === 'playing';
   const loading = status === 'loading';
   return (
@@ -40,12 +43,20 @@ export function GhareebRecitationControls({prefs, onChange, status, error, unmat
               </select>
             </label>
             {!externalPlayback && <><button type="button" disabled={!ready || loading} onClick={onPlayPause} className="flex min-h-[44px] items-center gap-1 rounded-lg bg-primary px-3 text-primary-foreground disabled:opacity-50">
-              {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{running ? 'إيقاف مؤقت' : status === 'paused' ? 'متابعة' : 'تشغيل'}
+              {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{running ? 'إيقاف مؤقت' : status === 'holding' ? 'متابعة الآن' : status === 'paused' ? 'متابعة' : 'تشغيل'}
             </button>
             <button type="button" disabled={status === 'idle'} onClick={onStop} aria-label="إيقاف التلاوة" title="إيقاف التلاوة" className="flex min-h-[44px] items-center rounded-lg border border-border px-2.5 disabled:opacity-40"><Square className="h-4 w-4"/></button></>}
           </div>
-          <p className="text-xs text-muted-foreground" role="status">
-            {loading ? 'جارٍ تجهيز التلاوة...' : running ? 'تظهر المعاني مع نطق الكلمات' : status === 'paused' ? 'التلاوة متوقفة مؤقتًا' : status === 'complete' ? 'انتهت تلاوة الصفحة' : 'اضغط تشغيل لتظهر المعاني مع التلاوة.'}
+          <label className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-2 py-1">
+            <span className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground"><Timer className="h-4 w-4 shrink-0 text-primary"/> التوقف عند المعنى</span>
+            <select aria-label="مدة التوقف عند المعنى" value={prefs.meaningPauseSeconds} onChange={e=>onChange({meaningPauseSeconds:Number(e.target.value)})} className="min-h-[44px] max-w-[48%] rounded-lg border border-border bg-background px-2 text-sm text-foreground">
+              {MEANING_PAUSE_SECONDS.map(seconds=><option key={seconds} value={seconds}>{seconds===0?'بدون توقف':seconds===1?'ثانية واحدة':seconds===2?'ثانيتان':seconds<=10?`${seconds} ثوانٍ`:`${seconds} ثانية`}</option>)}
+            </select>
+          </label>
+          <p className={`text-xs ${status==='holding'?'text-primary font-bold':'text-muted-foreground'}`} role="status" data-ghareeb-timed-status={status}>
+            {status==='holding'&&`وقفة لقراءة المعنى (${holdSeconds} ث) · متابعة تلقائية.`}
+
+            {status==='holding'?'':loading ? 'جارٍ تجهيز التلاوة...' : running ? 'تظهر المعاني مع نطق الكلمات' : status === 'paused' ? 'التلاوة متوقفة مؤقتًا' : status === 'complete' ? 'انتهت تلاوة الصفحة' : 'اضغط تشغيل لتظهر المعاني مع التلاوة.'}
             {activeRef && ` · الآية ${activeRef.ayah}`}
           </p>
           {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

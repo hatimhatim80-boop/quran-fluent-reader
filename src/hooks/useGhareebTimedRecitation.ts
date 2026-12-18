@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GhareebWord, QuranPage } from '@/types/quran';
 import { getPageAyahRefs, type AyahRef } from '@/utils/pageAyahRefs';
 import { tokenizeReviewPage, pageReferencesMatch } from '@/utils/reviewPageTokens';
-import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, type TimingMap } from '@/utils/ghareebTimedMeaning';
+import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, buildMeaningPausePoints, advanceMeaningPause, normalizeMeaningPauseSeconds, type TimingMap } from '@/utils/ghareebTimedMeaning';
 import { getData } from '@/services/dataSource';
 import { resolvePlayableUrl, stopAudio, TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 
-export type TimedStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'complete' | 'error';
+export type TimedStatus = 'idle' | 'loading' | 'playing' | 'holding' | 'paused' | 'complete' | 'error';
 let tanzilPromise: Promise<Map<string,string[]>> | null = null;
 const timingPromises = new Map<string, Promise<TimingMap>>();
 function loadVerseWords() {
@@ -30,6 +30,7 @@ interface Props {
   words: GhareebWord[];
   reciterId: string;
   rate: number;
+  meaningPauseSeconds: number;
   onMeaning: (index: number) => void;
   onPageComplete: () => void;
 }
@@ -43,6 +44,8 @@ export function useGhareebTimedRecitation(props: Props) {
   const [activeRef,setActiveRef] = useState<AyahRef|null>(null);
   const [activeIndex,setActiveIndex] = useState(-1);
   const [unmatched,setUnmatched] = useState(0);
+  const [holdSeconds,setHoldSeconds]=useState(0);
+  const holdRef=useRef<{resume:()=>void;cancel:()=>void}|null>(null);
   const audioRef=useRef<HTMLAudioElement|null>(null);
   const runRef=useRef<AbortController|null>(null);
   const latest=useRef(props);
@@ -56,6 +59,7 @@ export function useGhareebTimedRecitation(props: Props) {
   const cancel=useCallback(()=>{
     runRef.current?.abort();
     runRef.current=null;
+    holdRef.current?.cancel();holdRef.current=null;setHoldSeconds(0);
     const audio=audioRef.current;
     if(audio){audio.pause();audio.removeAttribute('src');audio.load();}
     setMeaning(-1); setActiveRef(null);
@@ -105,19 +109,68 @@ export function useGhareebTimedRecitation(props: Props) {
         audio.src=resolved.url;audio.playbackRate=latest.current.rate;
         // Listeners are attached before play to catch very short files and errors.
         await new Promise<void>((resolve,reject)=>{
-          let frame=0,done=false;
-          const sample=()=>{
-            if(!isCurrent()||done)return;
-            setMeaning(meaningIndexAt(windows,audio.currentTime*1000));
-            frame=requestAnimationFrame(sample);
-          };
+          let frame=0,done=false,cursor=0;
+          const points=buildMeaningPausePoints(windows);
+          let ownedHold: typeof holdRef.current=null;
           const finish=(err?:Error)=>{
             if(done)return;done=true;cancelAnimationFrame(frame);
+            ownedHold?.cancel();
             audio.removeEventListener('ended',onEnd);audio.removeEventListener('error',onError);
             signal.removeEventListener('abort',onAbort);
             if(err)reject(err);else resolve();
           };
-          const onEnd=()=>finish();
+          const sample=()=>{
+            if(!isCurrent()||done||ownedHold)return;
+            if(!audio.paused && !audio.ended){
+              if(tryHold())return;
+              setMeaning(meaningIndexAt(windows,audio.currentTime*1000));
+            }
+            frame=requestAnimationFrame(sample);
+          };
+          const beginHold=(index:number,seconds:number)=>{
+            if(done||!isCurrent()||ownedHold)return;
+            cancelAnimationFrame(frame);
+            // Hold the exact visible meaning after the word/phrase has finished.
+            audio.pause();setMeaning(index);setHoldSeconds(seconds);setStatus('holding');
+            let timer:ReturnType<typeof setTimeout>|undefined;
+            const hold={
+              cancel:()=>{
+                if(timer!==undefined)clearTimeout(timer);
+                if(ownedHold===hold)ownedHold=null;
+                if(holdRef.current===hold){holdRef.current=null;setHoldSeconds(0);}
+              },
+              resume:()=>{
+                if(ownedHold!==hold||holdRef.current!==hold)return;
+                hold.cancel();
+                if(!isCurrent()||done)return;
+                // The last timed word may end at the end of its ayah.
+                // Do not replay that ayah just to continue to the following one.
+                if(audio.ended){finish();return;}
+                audio.play().then(()=>{
+                  if(!isCurrent()||done)return;
+                  setStatus('playing');sample();
+                }).catch(()=>finish(new Error('تعذر متابعة التلاوة بعد الوقفة. أعد تشغيلها.')));
+              },
+            };
+            ownedHold=hold;holdRef.current=hold;
+            timer=setTimeout(hold.resume,seconds*1000);
+          };
+          const tryHold=()=>{
+            const seconds=normalizeMeaningPauseSeconds(latest.current.meaningPauseSeconds);
+            const result=advanceMeaningPause(points,cursor,audio.currentTime*1000,seconds);
+            cursor=result.cursor;
+            if(!result.point)return false;
+            // A render frame can cross a word boundary by a few milliseconds.
+            // Resume from the verified boundary rather than skip the next syllable.
+            if(!audio.ended && audio.currentTime*1000>result.point.endMs+25){
+              try{audio.currentTime=result.point.endMs/1000;}catch{/* non-seekable stream */}
+            }
+            beginHold(result.point.index,seconds);return true;
+          };
+          const onEnd=()=>{
+            if(!isCurrent()||done||ownedHold)return;
+            if(!tryHold())finish();
+          };
           const onError=()=>finish(new Error('تعذر تشغيل التلاوة. تحقق من اتصال الإنترنت أو نزّل التسجيل المطابق من إدارة الصوت.'));
           const onAbort=()=>finish();
           signal.addEventListener('abort',onAbort,{once:true});
@@ -139,10 +192,11 @@ export function useGhareebTimedRecitation(props: Props) {
     audio.pause();setStatus('paused');
   },[]);
   const resume=useCallback(async()=>{
+    if(holdRef.current){holdRef.current.resume();return;}
     const audio=audioRef.current,run=runRef.current;
     if(!audio||!run)return;
     try{await audio.play();if(runRef.current===run&&!run.signal.aborted)setStatus('playing');}
     catch{if(runRef.current===run){setError('تعذر متابعة التلاوة');setStatus('paused');}}
   },[]);
-  return {status,error,activeRef,activeIndex,unmatched,start,pause,resume,stop};
+  return {status,error,activeRef,activeIndex,unmatched,holdSeconds,start,pause,resume,stop};
 }

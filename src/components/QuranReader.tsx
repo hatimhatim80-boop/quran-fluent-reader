@@ -222,7 +222,7 @@ export function QuranReader() {
   const timedReady = timedEnabled && renderedPage === currentPage && !isLoading && !showSRS && mqMode === 'closed' && !tahfeezMode && !showEntryDialog;
   const timed = useGhareebTimedRecitation({
     enabled: timedReady, page: pageData, words: renderedWords,
-    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate,
+    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate, meaningPauseSeconds:timedPrefs.meaningPauseSeconds,
     onMeaning: index => { if (index >= 0) setCurrentWordIndex(index); },
     onPageComplete: () => {
       const cur = currentPageRef.current;
@@ -244,7 +244,7 @@ export function QuranReader() {
     }
   }, [timedNextPage, currentPage, timedReady, timed.start]);
   useEffect(()=>{if(showSRS || mqMode!=='closed' || showEntryDialog || isLoading){pause();setTimedNextPage(null);}},[showSRS,mqMode,showEntryDialog,isLoading,pause]);
-  useKeepAwake(keepScreenAwake && (isPlaying || timed.status === 'playing'));
+  useKeepAwake(keepScreenAwake && (isPlaying || timed.status === 'playing' || timed.status === 'holding'));
 
   const handleRenderedWordsChange = useCallback((words: GhareebWord[]) => {
     if (settings.debugMode) console.log('[QuranReader] Rendered words:', words.length);
@@ -266,7 +266,7 @@ export function QuranReader() {
   const handlePlayPause = useCallback(() => {
     if (timedEnabled) {
       if (timed.status === 'playing') timed.pause();
-      else if (timed.status === 'paused') void timed.resume();
+      else if (timed.status === 'paused' || timed.status === 'holding') void timed.resume();
       else if (timed.status === 'loading') timed.stop();
       else if (timedReady) void timed.start();
       return;
@@ -575,6 +575,7 @@ export function QuranReader() {
               saveTimedPrefs(patch);
             }}
             status={timed.status}
+            holdSeconds={timed.holdSeconds}
             error={timed.error}
             unmatched={timed.unmatched}
             activeRef={timed.activeRef}
@@ -603,7 +604,7 @@ export function QuranReader() {
                 ghareebWords={pageWords}
                 highlightedWordIndex={timedEnabled && timed.status !== 'idle' ? timed.activeIndex : currentWordIndex}
                 meaningEnabled={meaningActive}
-                isPlaying={timedEnabled ? timed.status === 'playing' || timed.status === 'paused' : isPlaying}
+                isPlaying={timedEnabled ? timed.status === 'playing' || timed.status === 'paused' || timed.status === 'holding' : isPlaying}
                 onWordClick={handleWordClick}
                 onRenderedWordsChange={handleRenderedWordsChange}
                 hidePageBadge={false}
@@ -617,7 +618,8 @@ export function QuranReader() {
             <div className="max-w-2xl mx-auto px-2 py-2">
               <GhareebReaderDock page={currentPage} minPage={bounds.start} maxPage={bounds.end} totalPages={totalPages}
                 playing={timedEnabled ? timed.status==='playing' : isPlaying}
-                paused={timedEnabled ? timed.status==='paused' : !isPlaying && currentWordIndex>=0}
+                holding={timedEnabled && timed.status==='holding'} holdSeconds={timed.holdSeconds}
+                paused={timedEnabled ? timed.status==='paused' || timed.status==='holding' : !isPlaying && currentWordIndex>=0}
                 loading={timedEnabled && timed.status==='loading'}
                 canPlay={timedEnabled ? timedReady : renderedPage===currentPage && renderedWords.length>0}
                 canStop={timedEnabled ? timed.status!=='idle' : isPlaying || currentWordIndex>=0}

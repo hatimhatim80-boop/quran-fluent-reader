@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseTanzilAyahWords, findUniquePhrase, buildMeaningWindows, meaningIndexAt, type TimingMap } from './ghareebTimedMeaning';
+import { parseTanzilAyahWords, findUniquePhrase, buildMeaningWindows, meaningIndexAt, buildMeaningPausePoints, advanceMeaningPause,normalizeMeaningPauseSeconds, type TimingMap } from './ghareebTimedMeaning';
 import type { GhareebWord } from '@/types/quran';
 const word = (text: string, ayah = 2, surah = 2): GhareebWord => ({
   wordText: text, meaning: 'معنى', surahName: 'البقرة', surahNumber: surah, verseNumber: ayah,
@@ -46,5 +46,33 @@ describe('timed ghareeb mapping', () => {
       const verified = [...words].filter(([key, ws])=>data[key]?.length && Math.max(...data[key].map(r=>r[1]))===ws.length).length;
       expect(verified).toBeGreaterThan(5300);
     }
+  });
+});
+
+describe('optional timed meaning pauses',()=>{
+  const points=buildMeaningPausePoints([
+    {index:4,startMs:50,endMs:200},{index:4,startMs:200,endMs:700},
+    {index:8,startMs:720,endMs:1400},{index:2,startMs:1410,endMs:1750},
+  ]);
+  it('waits until the complete expression is spoken and pauses only once',()=>{
+    expect(points).toEqual([{index:4,endMs:700},{index:8,endMs:1400},{index:2,endMs:1750}]);
+    expect(advanceMeaningPause(points,0,699,3)).toEqual({cursor:0,point:null});
+    const hit=advanceMeaningPause(points,0,710,3);
+    expect(hit).toEqual({cursor:1,point:points[0]});
+    expect(advanceMeaningPause(points,hit.cursor,700,3)).toEqual({cursor:1,point:null});
+    expect(advanceMeaningPause(points,hit.cursor,1401,3)).toEqual({cursor:2,point:points[1]});
+  });
+  it('does not replay old meanings after disabling, lag, or a backwards clock adjustment',()=>{
+    expect(advanceMeaningPause(points,0,710,0)).toEqual({cursor:1,point:null});
+    expect(advanceMeaningPause(points,1,710,3)).toEqual({cursor:1,point:null});
+    expect(advanceMeaningPause(points,0,1800,3)).toEqual({cursor:3,point:points[2]});
+    expect(advanceMeaningPause(points,0,5000,3)).toEqual({cursor:3,point:null});
+    expect(advanceMeaningPause(points,2,50,3)).toEqual({cursor:2,point:null});
+    expect(advanceMeaningPause([],0,500,3)).toEqual({cursor:0,point:null});
+  });
+  it('defaults to uninterrupted playback and rejects invalid saved durations',()=>{
+    for(const bad of [undefined,null,-1,31,1.5,'3',NaN,Infinity]) expect(normalizeMeaningPauseSeconds(bad)).toBe(0);
+    expect(normalizeMeaningPauseSeconds(3)).toBe(3);
+    expect(normalizeMeaningPauseSeconds(30)).toBe(30);
   });
 });

@@ -75,3 +75,35 @@ export function meaningIndexAt(windows: MeaningWindow[], timeMs: number, graceMs
   }
   return found >= 0 && timeMs < windows[found].endMs + graceMs ? windows[found].index : -1;
 }
+
+export const MEANING_PAUSE_SECONDS = [0,1,2,3,4,5,6,7,8,9,10,15,20,30] as const;
+export function normalizeMeaningPauseSeconds(value: unknown): number {
+  return typeof value==='number' && MEANING_PAUSE_SECONDS.some(n=>n===value) ? value : 0;
+}
+export type MeaningPausePoint = {index:number; endMs:number};
+
+/** A multi-word expression should be heard in full before its single pause.
+ * Only exact verified meaning windows are eligible. */
+export function buildMeaningPausePoints(windows: readonly MeaningWindow[]): MeaningPausePoint[] {
+  const points: MeaningPausePoint[]=[];
+  for(const window of windows){
+    const last=points[points.length-1];
+    if(last?.index===window.index) last.endMs=Math.max(last.endMs,window.endMs);
+    else points.push({index:window.index,endMs:window.endMs});
+  }
+  return points.sort((a,b)=>a.endMs-b.endMs);
+}
+
+/** Consume each boundary once, including while the feature is disabled.
+ * If frames were suspended, don't re-show a meaning from long ago.
+ * Allow a small render latency, but only the most recent boundary. */
+export function advanceMeaningPause(points:readonly MeaningPausePoint[], cursor:number, timeMs:number, seconds:number) {
+  let next=cursor;
+  let point:MeaningPausePoint|null=null;
+  if(!Number.isFinite(timeMs)||timeMs<0) return {cursor:next,point};
+  while(next<points.length&&points[next].endMs<=timeMs){
+    const candidate=points[next++];
+    if(seconds>0 && timeMs-candidate.endMs<=350) point=candidate;
+  }
+  return {cursor:next,point};
+}

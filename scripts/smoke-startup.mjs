@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 const app = spawn('npm', ['run','preview','--','--host','127.0.0.1','--port','4173','--strictPort'], {stdio:'inherit'});
 const base='http://127.0.0.1:4173';
 let browser;
@@ -40,6 +41,14 @@ try {
   assert.equal(await page.getByLabel('القارئ المتزامن').locator('option').count(),3);
   await page.getByLabel('القارئ المتزامن').selectOption('timed-afasy');
   await page.getByLabel('سرعة التلاوة').selectOption('0.75');
+  const meaningPause=page.getByLabel('مدة التوقف عند المعنى');
+  assert.equal(await meaningPause.inputValue(),'0');
+  await meaningPause.selectOption('3');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-preferences')).meaningPauseSeconds),3);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await meaningPause.waitFor({timeout:60000});
+  assert.equal(await meaningPause.inputValue(),'3');
+  await meaningPause.selectOption('0');
   assert.equal(await timedSwitch.getAttribute('aria-pressed'),'true');
   await timedSwitch.click();
   assert.equal(await page.getByLabel('القارئ المتزامن').count(),0);
@@ -111,6 +120,63 @@ try {
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('quran-app-progress-audit-a')).currentPage),12);
   assert.deepEqual(errors,[]);
   console.log('PASS: independent reading sessions, exact start/resume, end bound and free browsing isolation');
+  // Exercise the actual reader with a deterministic simulated media element.
+  // Timing and Quran/meaning data are real; remote MP3 playback is not needed in CI.
+  const timedContext=await browser.newContext({viewport:{width:412,height:915},serviceWorkers:'block'});
+  const timedPage=await timedContext.newPage();
+  timedPage.on('pageerror',e=>{errors.push(e.message);console.error('TIMED PAGE ERROR',e.message);});
+  const timingData=JSON.parse(readFileSync('public/data/ghareeb-word-timings/Husary_64kbps.json','utf8'));
+  const durations=Object.fromEntries(Object.entries(timingData).filter(([key])=>key.startsWith('2:')||key.startsWith('1:')).map(([key,rows])=>[key,Math.max(...rows.map(r=>r[3]))/1000+0.4]));
+  await timedPage.addInitScript(({durations})=>{
+    localStorage.setItem('quran-app-setup-done','1');
+    localStorage.setItem('quran-app-ghareeb-progress',JSON.stringify({currentPage:2,currentWordIndex:-1}));
+    localStorage.setItem('ghareeb-timed-preferences',JSON.stringify({enabled:true,reciterId:'timed-husary',rate:1,meaningPauseSeconds:2}));
+    window.__timedPlayCount=0;
+    window.Audio=class MockAudio extends EventTarget{
+      constructor(){super();this.paused=true;this.ended=false;this.currentTime=0;this.playbackRate=1;this._src='';this.duration=20;}
+      set src(url){this.pause();this._src=url;this.ended=false;this.currentTime=0;const m=url.match(/(\d{3})(\d{3})\.mp3/);this.duration=m?durations[Number(m[1])+':'+Number(m[2])]||20:20;}
+      get src(){return this._src;}
+      pause(){this.paused=true;clearInterval(this._timer);}
+      load(){}
+      removeAttribute(name){if(name==='src')this.src='';}
+      play(){
+        clearInterval(this._timer);if(this.ended){this.currentTime=0;this.ended=false;}
+        this.paused=false;window.__timedAudio=this;window.__timedPlayCount++;
+        this._timer=setInterval(()=>{
+          if(this.paused)return;
+          this.currentTime=Math.min(this.duration,this.currentTime+0.08*this.playbackRate);
+          if(this.currentTime>=this.duration){this.pause();this.ended=true;this.dispatchEvent(new Event('ended'));}
+        },20);
+        return Promise.resolve();
+      }
+    };
+  },{durations});
+  await timedPage.goto(base+'/mushaf',{waitUntil:'domcontentloaded'});
+  await timedPage.getByLabel('مدة التوقف عند المعنى').waitFor({timeout:60000});
+  const playButton=timedPage.getByRole('button',{name:'تشغيل التلاوة',exact:true});
+  const holding=timedPage.locator('[data-ghareeb-timed-status="holding"]');
+  await playButton.click({timeout:60000});
+  await holding.waitFor({timeout:30000});
+  const held=await timedPage.evaluate(()=>({clock:window.__timedAudio.currentTime,count:window.__timedPlayCount,paused:window.__timedAudio.paused}));
+  assert.equal(held.paused,true);
+  await timedPage.waitForTimeout(300);
+  assert.equal(await timedPage.evaluate(()=>window.__timedAudio.currentTime),held.clock);
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>n,held.count,{timeout:5000});
+  console.log('PASS: meaning pause freezes the media clock and resumes automatically');
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>n&&window.__timedAudio?.paused&&document.querySelector('[data-ghareeb-timed-status="holding"]'),held.count,{timeout:30000});
+  const skipped=await timedPage.evaluate(()=>window.__timedPlayCount);
+  await timedPage.getByRole('button',{name:'متابعة التلاوة الآن',exact:true}).click();
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>n,skipped,{timeout:1500});
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>n&&window.__timedAudio?.paused&&document.querySelector('[data-ghareeb-timed-status="holding"]'),skipped,{timeout:30000});
+  await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
+  const stopped=await timedPage.evaluate(()=>window.__timedPlayCount);
+  await timedPage.waitForTimeout(2300);
+  assert.equal(await timedPage.evaluate(()=>window.__timedPlayCount),stopped);
+  assert.equal(await timedPage.evaluate(()=>window.__timedAudio.paused),true);
+  await playButton.waitFor();
+  assert.deepEqual(errors,[]);
+  await timedContext.close();
+  console.log('PASS: immediate continue and stop cancel the outstanding meaning pause');
   // Exercise a missing JS bundle, as can happen during an interrupted update.
   const recovery = await context.newPage();
   await recovery.route('**/assets/*.js', route=>route.abort());
