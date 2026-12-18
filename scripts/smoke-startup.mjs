@@ -135,12 +135,12 @@ try {
   await timedPage.addInitScript(({durations})=>{
     localStorage.setItem('quran-app-setup-done','1');
     localStorage.setItem('quran-app-ghareeb-progress',JSON.stringify({currentPage:2,currentWordIndex:-1}));
-    localStorage.setItem('ghareeb-timed-preferences',JSON.stringify({enabled:true,reciterId:'timed-husary',rate:1,meaningPauseSeconds:3,smartPause:false,focusOnPlay:false,continuePages:false}));
+    if(!localStorage.getItem('ghareeb-timed-preferences'))localStorage.setItem('ghareeb-timed-preferences',JSON.stringify({enabled:true,reciterId:'timed-husary',rate:1,meaningPauseSeconds:3,smartPause:false,focusOnPlay:false,continuePages:false}));
     window.__timedPlayCount=0;window.__timedStarts=[];
     window.Audio=class MockAudio extends EventTarget{
       constructor(){super();this.paused=true;this.ended=false;this.currentTime=0;this.playbackRate=1;this._src='';this.duration=20;this.readyState=4;this.seeking=false;}
       set src(url){this.pause();clearTimeout(this._metadataTimer);this._src=url;this.ended=false;this.currentTime=0;this.readyState=0;const m=url.match(/(\d{3})(\d{3})\.mp3/);this.duration=m?durations[Number(m[1])+':'+Number(m[2])]||20:20;this._metadataTimer=setTimeout(()=>{this.readyState=4;this.dispatchEvent(new Event('loadedmetadata'));},10);}
-      set currentTime(value){if(value>0&&this.readyState===0)throw Error('seek attempted before metadata');this._time=value;}
+      set currentTime(value){if(value>0&&this.readyState===0)throw Error('seek attempted before metadata');this._time=value;if(value<this.duration&&this.ended)this.ended=false;}
       get currentTime(){return this._time||0;}
       get src(){return this._src;}
       pause(){this.paused=true;clearInterval(this._timer);}
@@ -188,6 +188,25 @@ try {
   assert.equal(ayahStart.src,beforeAyah.src);assert.equal(ayahStart.time,0);
   await holding.waitFor({timeout:30000});
   console.log('PASS: replay word at its exact offset and ayah from zero');
+  const wordRepeatCount=timedPage.getByLabel('عدد مرات إعادة الكلمة'),ayahRepeatCount=timedPage.getByLabel('عدد مرات إعادة الآية');
+  assert.equal(await wordRepeatCount.inputValue(),'1');assert.equal(await ayahRepeatCount.inputValue(),'1');
+  await wordRepeatCount.selectOption('3');await ayahRepeatCount.selectOption('2');
+  const multiWord=await timedPage.evaluate(()=>({n:window.__timedPlayCount,src:window.__timedAudio.src,ms:JSON.parse(localStorage.getItem('ghareeb-timed-checkpoint-free')).startMs}));
+  await timedPage.getByRole('button',{name:'إعادة الكلمة',exact:true}).click();
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>=n+3,multiWord.n,{timeout:30000});
+  await holding.waitFor({timeout:30000});
+  const wordRenditions=await timedPage.evaluate(n=>window.__timedStarts.slice(n),multiWord.n);
+  assert.equal(wordRenditions.length,3,'exactly three renditions before final hold');
+  for(const r of wordRenditions){assert.equal(r.src,multiWord.src);assert.ok(Math.abs(r.time-multiWord.ms/1000)<0.18);}
+  const multiAyah=await timedPage.evaluate(()=>({n:window.__timedPlayCount,src:window.__timedAudio.src}));
+  await timedPage.getByRole('button',{name:'إعادة الآية',exact:true}).click();
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>=n+2,multiAyah.n,{timeout:30000});
+  await holding.waitFor({timeout:30000});
+  const ayahRenditions=await timedPage.evaluate(n=>window.__timedStarts.slice(n),multiAyah.n);
+  assert.equal(ayahRenditions.length,2,'exactly two repetitions of ayah before meaning hold');
+  for(const r of ayahRenditions){assert.equal(r.src,multiAyah.src);assert.equal(r.time,0);}
+  console.log('PASS: independent repetition counts replay the exact word three times and the exact ayah twice');
+
   const skipped=await timedPage.evaluate(()=>window.__timedPlayCount);
   await timedPage.getByRole('button',{name:'متابعة التلاوة الآن',exact:true}).click();
   await timedPage.waitForFunction(n=>window.__timedPlayCount>n,skipped,{timeout:1500});
@@ -205,6 +224,17 @@ try {
   assert.notEqual(await seen.evaluate(e=>getComputedStyle(e).color),await unseen.evaluate(e=>getComputedStyle(e).color));
   const storedSeen=await timedPage.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-seen-v1-free-p2')||'[]'));
   assert.ok(storedSeen.length>0);
+  await ayahRepeatCount.selectOption('5');
+  const beforeCancel=await timedPage.evaluate(()=>window.__timedPlayCount);
+  await timedPage.getByRole('button',{name:'إعادة الآية',exact:true}).click();
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>n,beforeCancel,{timeout:15000});
+  await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
+  const cancelCount=await timedPage.evaluate(()=>window.__timedPlayCount);
+  await timedPage.waitForTimeout(1800);
+  assert.equal(await timedPage.evaluate(()=>window.__timedPlayCount),cancelCount,'stopping cancels pending repeat renditions');
+  assert.equal(await timedPage.locator('[data-repeat-progress]').count(),0);
+  await ayahRepeatCount.selectOption('2');
+  console.log('PASS: stop cancels remaining repetitions');
   const savedCheckpoint=await timedPage.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-checkpoint-free')||'null'));
   assert.equal(savedCheckpoint.page,2);assert.equal(savedCheckpoint.reciterId,'timed-husary');
   // Enable automatic focus and verify that not even a restore button remains.
@@ -222,6 +252,8 @@ try {
   await timedPage.reload({waitUntil:'domcontentloaded'});
   await timedPage.locator('[data-meaning-seen="true"]').first().waitFor({timeout:60000});
   console.log('PASS: seen colors persisted after stop and reload');
+  assert.equal(await wordRepeatCount.inputValue(),'3');assert.equal(await ayahRepeatCount.inputValue(),'2');
+  console.log('PASS: both repetition counts persisted after reload');
   assert.deepEqual(errors,[]);
   await timedContext.close();
   console.log('PASS: immediate continue and stop cancel the outstanding meaning pause');

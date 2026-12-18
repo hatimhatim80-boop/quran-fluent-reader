@@ -1,17 +1,17 @@
 import { Headphones, Pause, Play, Square, Timer } from 'lucide-react';
 import { TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 import type { TimedStatus } from '@/hooks/useGhareebTimedRecitation';
-import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds, normalizeStudyMode, normalizeMeaningOffset, type GhareebStudyMode } from '@/utils/ghareebTimedMeaning';
+import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds, normalizeStudyMode, normalizeMeaningOffset, normalizeRepeatCount, type GhareebStudyMode } from '@/utils/ghareebTimedMeaning';
 import type { AyahRef } from '@/utils/pageAyahRefs';
 
-export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number; focusOnPlay:boolean; smartPause:boolean; studyMode:GhareebStudyMode; meaningOffsetMs:number; masteryColors:boolean; seenColors:boolean; keepAwake:boolean; continuePages:boolean };
+export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number; focusOnPlay:boolean; smartPause:boolean; studyMode:GhareebStudyMode; meaningOffsetMs:number; masteryColors:boolean; seenColors:boolean; keepAwake:boolean; continuePages:boolean; wordRepeatCount:number; ayahRepeatCount:number };
 const RATES = [0.75, 1, 1.25];
 export function readTimedPreferences(raw: unknown, session=false): TimedPreferences {
   const obj = raw && typeof raw === 'object' ? raw as Partial<TimedPreferences> : {};
   return {enabled: obj.enabled !== false,
     reciterId: TIMED_GHAREEB_RECITERS.some(r => r.id === obj.reciterId) ? obj.reciterId! : 'timed-husary',
     rate: RATES.includes(obj.rate ?? 1) ? obj.rate ?? 1 : 1,
-    meaningPauseSeconds:obj.meaningPauseSeconds===undefined?3:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds),focusOnPlay:obj.focusOnPlay!==false,smartPause:obj.smartPause===undefined?obj.meaningPauseSeconds!==0:obj.smartPause===true,studyMode:normalizeStudyMode(obj.studyMode),meaningOffsetMs:normalizeMeaningOffset(obj.meaningOffsetMs),masteryColors:obj.masteryColors===true,seenColors:obj.seenColors!==false,keepAwake:obj.keepAwake!==false,continuePages:typeof obj.continuePages==='boolean'?obj.continuePages:session};
+    meaningPauseSeconds:obj.meaningPauseSeconds===undefined?3:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds),focusOnPlay:obj.focusOnPlay!==false,smartPause:obj.smartPause===undefined?obj.meaningPauseSeconds!==0:obj.smartPause===true,studyMode:normalizeStudyMode(obj.studyMode),meaningOffsetMs:normalizeMeaningOffset(obj.meaningOffsetMs),masteryColors:obj.masteryColors===true,seenColors:obj.seenColors!==false,keepAwake:obj.keepAwake!==false,continuePages:typeof obj.continuePages==='boolean'?obj.continuePages:session,wordRepeatCount:normalizeRepeatCount(obj.wordRepeatCount),ayahRepeatCount:normalizeRepeatCount(obj.ayahRepeatCount)};
 }
 type Props = {
   prefs: TimedPreferences; onChange: (patch: Partial<TimedPreferences>) => void;

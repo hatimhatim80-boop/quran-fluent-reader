@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GhareebWord, QuranPage } from '@/types/quran';
 import { getPageAyahRefs, type AyahRef } from '@/utils/pageAyahRefs';
 import { tokenizeReviewPage, pageReferencesMatch } from '@/utils/reviewPageTokens';
-import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, buildMeaningPausePoints, advanceMeaningPause, normalizeMeaningPauseSeconds, smartMeaningSeconds, normalizeMeaningOffset, readTimedCheckpoint, type TimedReadingCheckpoint, type GhareebStudyMode, type TimingMap } from '@/utils/ghareebTimedMeaning';
+import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, buildMeaningPausePoints, advanceMeaningPause, normalizeMeaningPauseSeconds, smartMeaningSeconds, normalizeMeaningOffset, readTimedCheckpoint, normalizeRepeatCount, findReplayWordSpan, type TimedReadingCheckpoint, type GhareebStudyMode, type TimingMap } from '@/utils/ghareebTimedMeaning';
 import { getData } from '@/services/dataSource';
 import { resolvePlayableUrl, stopAudio, TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 
@@ -68,6 +68,8 @@ async function seekToVerifiedTime(audio:HTMLAudioElement,ms:number,signal:AbortS
   if(signal.aborted||Math.abs(audio.currentTime-ms/1000)>0.18)throw new Error('تعذر تحديد موضع الكلمة بدقة، لم تبدأ إعادة التلاوة.');
 }
 type ReplaySelection={kind:'word'|'ayah';wordKey:string};
+type ReplayRequest={kind:'word'|'ayah';count:number};
+export type RepeatProgress={kind:'word'|'ayah';current:number;total:number};
 export function useGhareebTimedRecitation(props: Props) {
   const [status,setStatus] = useState<TimedStatus>('idle');
   const [error,setError] = useState('');
@@ -76,6 +78,7 @@ export function useGhareebTimedRecitation(props: Props) {
   const [unmatched,setUnmatched] = useState(0);
   const [holdSeconds,setHoldSeconds]=useState(0);
   const [recalling,setRecalling]=useState(false);
+  const [repeatProgress,setRepeatProgress]=useState<RepeatProgress|null>(null);
   const lastWordRef=useRef<TimedReadingCheckpoint|null>(null);
   const lastAyahRef=useRef<TimedReadingCheckpoint|null>(null);
   const [canReplayWord,setCanReplayWord]=useState(false);
@@ -94,7 +97,7 @@ export function useGhareebTimedRecitation(props: Props) {
   const cancel=useCallback(()=>{
     runRef.current?.abort();
     runRef.current=null;
-    holdRef.current?.cancel();holdRef.current=null;setHoldSeconds(0);setRecalling(false);
+    holdRef.current?.cancel();holdRef.current=null;setHoldSeconds(0);setRecalling(false);setRepeatProgress(null);
     const audio=audioRef.current;
     if(audio){audio.pause();audio.removeAttribute('src');audio.load();}
     setMeaning(-1); setActiveRef(null);
@@ -112,7 +115,7 @@ export function useGhareebTimedRecitation(props: Props) {
     if(props.enabled) void Promise.all([loadTimings(props.reciterId),loadVerseWords()]).catch(()=>{});
   },[props.enabled,props.reciterId]);
   useEffect(()=>{if(audioRef.current) audioRef.current.playbackRate=props.rate;},[props.rate]);
-  const start=useCallback(async(checkpoint?:TimedReadingCheckpoint|null,selection?:ReplaySelection)=>{
+  const start=useCallback(async(checkpoint?:TimedReadingCheckpoint|null,selection?:ReplaySelection,request?:ReplayRequest)=>{
     const snapshot=latest.current;
     if(!snapshot.enabled || !snapshot.page) return;
     cancel(); stopAudio();
@@ -143,6 +146,7 @@ export function useGhareebTimedRecitation(props: Props) {
         saved={page:snapshot.page.pageNumber,reciterId:snapshot.reciterId,surah:ref.surah,ayah:ref.ayah,startMs:selection.kind==='word'?first!.startMs:0};
       }
       const savedIndex=saved?refs.findIndex(ref=>ref.surah===saved.surah&&ref.ayah===saved.ayah):-1;
+      if(request&&savedIndex<0)throw new Error('موضع الإعادة لم يعد متاحًا في الصفحة الحالية.');
       const displayed=snapshot.words.map((w,index)=>({w,index})).filter(({w})=>w.pageNumber===snapshot.page!.pageNumber);
       const words=snapshot.words.map(w=>w.pageNumber===snapshot.page!.pageNumber?w:{...w,surahNumber:-1});
       for(const ref of refs.slice(Math.max(0,savedIndex))){
@@ -162,6 +166,10 @@ export function useGhareebTimedRecitation(props: Props) {
         if(!isCurrent()){if(objectUrl)URL.revokeObjectURL(objectUrl);return;}
         audio.src=resolved.url;audio.playbackRate=latest.current.rate;
         const resumeMs=savedIndex>=0&&saved?.surah===ref.surah&&saved?.ayah===ref.ayah&&windows.some(w=>w.startMs===saved.startMs)?saved.startMs:0;
+        // Apply the repeat only to the explicitly selected verse/word, never to subsequent verses.
+        const manual=request&&saved?.surah===ref.surah&&saved?.ayah===ref.ayah?request:null;
+        const wordSpan=manual?.kind==='word'?findReplayWordSpan(windows,saved!.startMs):null;
+        if(manual?.kind==='word'&&!wordSpan)throw new Error('لا تتوفر حدود زمنية موثوقة لإعادة هذه الكلمة.');
         if(resumeMs>0)await seekToVerifiedTime(audio,resumeMs,signal);
         if(!isCurrent())return;
         const targetBase={page:snapshot.page!.pageNumber,reciterId:snapshot.reciterId,surah:ref.surah,ayah:ref.ayah};
@@ -177,19 +185,52 @@ export function useGhareebTimedRecitation(props: Props) {
           let frame=0,done=false,cursor=0,lastMeaning=-1;
           const points=buildMeaningPausePoints(windows);
           const repeated=new Set<number>();
+          const total=manual?normalizeRepeatCount(manual.count):1;
+          let rendition=1,loopRestarting=false,loopComplete=!manual;
+          if(manual)setRepeatProgress({kind:manual.kind,current:1,total});
           while(cursor<points.length&&points[cursor].endMs<=resumeMs)cursor++;
+          const interim=()=>!!manual&&!loopComplete&&rendition<total;
+          const finishRepeat=()=>{
+            if(!manual||loopComplete)return;
+            loopComplete=true;setRepeatProgress(null);
+          };
           let ownedHold: typeof holdRef.current=null;
           const finish=(err?:Error)=>{
             if(done)return;done=true;cancelAnimationFrame(frame);
             ownedHold?.cancel();
+            if(isCurrent())finishRepeat();
             audio.removeEventListener('ended',onEnd);audio.removeEventListener('error',onError);
             signal.removeEventListener('abort',onAbort);
             if(err)reject(err);else resolve();
           };
+          const restartRendition=()=>{
+            if(!isCurrent()||done||loopRestarting||!manual)return;
+            loopRestarting=true;cancelAnimationFrame(frame);audio.pause();setStatus('loading');
+            const from=manual.kind==='word'?wordSpan!.startMs:0;
+            void seekToVerifiedTime(audio,from,signal).then(async()=>{
+              if(!isCurrent()||done)return;
+              cursor=points.findIndex(p=>p.endMs>from);if(cursor<0)cursor=points.length;
+              lastMeaning=-1;repeated.clear();setRecalling(false);
+              if(manual.kind==='ayah')setMeaning(-1);
+              saveCheckpoint(from);
+              await audio.play();
+              if(!isCurrent()||done)return;
+              rendition++;setRepeatProgress({kind:manual.kind,current:rendition,total});
+              loopRestarting=false;setStatus('playing');sample();
+            }).catch(()=>{if(isCurrent()&&!done)finish(new Error('تعذر تكرار المقطع من موضعه الموثق.'));});
+          };
+          const tryReplayBoundary=(ended=false)=>{
+            if(!manual||loopComplete)return false;
+            if(loopRestarting)return true;
+            const reached=manual.kind==='ayah'?ended:ended||audio.currentTime*1000>=wordSpan!.endMs;
+            if(!reached)return false;
+            if(interim()){restartRendition();return true;}
+            finishRepeat();return false;
+          };
           const sample=()=>{
-            if(!isCurrent()||done||ownedHold)return;
+            if(!isCurrent()||done||ownedHold||loopRestarting)return;
             if(!audio.paused && !audio.ended){
-              if(tryHold())return;
+              if(tryReplayBoundary()||tryHold())return;
               const actual=meaningIndexAt(windows,audio.currentTime*1000,0);
               if(actual>=0&&actual!==lastMeaning){
                 lastMeaning=actual;rememberWord(actual);
@@ -225,7 +266,7 @@ export function useGhareebTimedRecitation(props: Props) {
                 if(!isCurrent()||done)return;
                 // The last timed word may end at the end of its ayah.
                 // Do not replay that ayah just to continue to the following one.
-                if(audio.ended){finish();return;}
+                if(audio.ended){if(!tryReplayBoundary(true))finish();return;}
                 audio.play().then(()=>{
                   if(!isCurrent()||done)return;
                   setStatus('playing');sample();
@@ -246,12 +287,15 @@ export function useGhareebTimedRecitation(props: Props) {
           const tryHold=()=>{
             const config=latest.current;
             const base=normalizeMeaningPauseSeconds(config.meaningPauseSeconds);
-            const enabled=base>0||config.smartPause||config.studyMode!=='listen';
+            // During the intermediate explicit renditions, keep the recitation flowing.
+            // The final rendition uses the configured reading/recall pause.
+            const enabled=!interim()&&(base>0||config.smartPause||config.studyMode!=='listen');
             const result=advanceMeaningPause(points,cursor,audio.currentTime*1000,enabled?1:0);
             cursor=result.cursor;
             if(!result.point)return false;
             if(config.studyMode==='review'&&!config.needsReview(result.point.index))return false;
-            if(config.studyMode==='memorize'&&!repeated.has(result.point.index)){
+            const explicitTarget=manual&&(manual.kind==='ayah'||wordSpan?.index===result.point.index);
+            if(config.studyMode==='memorize'&&!explicitTarget&&!repeated.has(result.point.index)){
               const beginning=windows.find(w=>w.index===result.point!.index)?.startMs;
               if(beginning!==undefined&&beginning<result.point.endMs){
                 repeated.add(result.point.index);
@@ -274,7 +318,8 @@ export function useGhareebTimedRecitation(props: Props) {
             beginHold(result.point.index,seconds,config.studyMode==='recall');return true;
           };
           const onEnd=()=>{
-            if(!isCurrent()||done||ownedHold)return;
+            if(!isCurrent()||done||ownedHold||loopRestarting)return;
+            if(tryReplayBoundary(true))return;
             if(!tryHold())finish();
           };
           const onError=()=>finish(new Error('تعذر تشغيل التلاوة. تحقق من اتصال الإنترنت أو نزّل التسجيل المطابق من إدارة الصوت.'));
@@ -290,7 +335,7 @@ export function useGhareebTimedRecitation(props: Props) {
         latest.current.onPageComplete();
       }
     }catch(e){
-      if(isCurrent()){setMeaning(-1);setActiveRef(null);setStatus('error');setError(e instanceof Error?e.message:'تعذر تشغيل التلاوة');runRef.current=null;audio.pause();}
+      if(isCurrent()){setMeaning(-1);setActiveRef(null);setStatus('error');setRepeatProgress(null);setError(e instanceof Error?e.message:'تعذر تشغيل التلاوة');runRef.current=null;audio.pause();}
     }finally{if(objectUrl)URL.revokeObjectURL(objectUrl);}
   },[cancel,setMeaning]);
   const pause=useCallback(()=>{
@@ -304,13 +349,14 @@ export function useGhareebTimedRecitation(props: Props) {
     try{await audio.play();if(runRef.current===run&&!run.signal.aborted)setStatus('playing');}
     catch{if(runRef.current===run){setError('تعذر متابعة التلاوة');setStatus('paused');}}
   },[]);
-  const repeat=useCallback((kind:'word'|'ayah',wordKey?:string)=>{
+  const repeat=useCallback((kind:'word'|'ayah',wordKey?:string,count=1)=>{
     const p=latest.current;
     if(!p.enabled||!p.page)return false;
-    if(wordKey){void start(null,{kind,wordKey});return true;}
+    const request={kind,count:normalizeRepeatCount(count)};
+    if(wordKey){void start(null,{kind,wordKey},request);return true;}
     const target=readTimedCheckpoint(kind==='word'?lastWordRef.current:lastAyahRef.current,p.page.pageNumber,p.reciterId);
     if(!target)return false;
-    void start(target);return true;
+    void start(target,undefined,request);return true;
   },[start]);
-  return {status,error,activeRef,activeIndex,unmatched,holdSeconds,recalling,canReplayWord,canReplayAyah,repeat,start,pause,resume,stop};
+  return {status,error,activeRef,activeIndex,unmatched,holdSeconds,recalling,canReplayWord,canReplayAyah,repeatProgress,repeat,start,pause,resume,stop};
 }

@@ -126,3 +126,20 @@ export function readTimedCheckpoint(value:unknown,page:number,reciterId:string):
   const p=value as Partial<TimedReadingCheckpoint>;
   return p.page===page&&p.reciterId===reciterId&&Number.isInteger(p.surah)&&p.surah!>=1&&p.surah!<=114&&Number.isInteger(p.ayah)&&p.ayah!>=1&&Number.isFinite(p.startMs)&&p.startMs!>=0&&p.startMs!<=600000?p as TimedReadingCheckpoint:null;
 }
+
+/** A manual repeat is a finite count of audible renditions, not count+1. */
+export const REPEAT_COUNTS=Array.from({length:20},(_,i)=>i+1);
+export function normalizeRepeatCount(value:unknown):number {
+  return typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=20?value:1;
+}
+/** A dictionary phrase may have several consecutive timed segments. Do not
+ * jump across a different visible word, or invent an unverified end boundary. */
+export function findReplayWordSpan(windows:readonly MeaningWindow[],startMs:number):MeaningWindow|null{
+  const pos=windows.findIndex(w=>w.startMs===startMs);
+  if(pos<0)return null;
+  const first=windows[pos];
+  if(!Number.isFinite(first.startMs)||!Number.isFinite(first.endMs)||first.endMs<=first.startMs)return null;
+  let endMs=first.endMs;
+  for(let i=pos+1;i<windows.length&&windows[i].index===first.index;i++)endMs=Math.max(endMs,windows[i].endMs);
+  return {index:first.index,startMs:first.startMs,endMs};
+}

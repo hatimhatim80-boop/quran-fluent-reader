@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseTanzilAyahWords, findUniquePhrase, buildMeaningWindows, meaningIndexAt, buildMeaningPausePoints, advanceMeaningPause,normalizeMeaningPauseSeconds, smartMeaningSeconds,normalizeMeaningOffset,normalizeStudyMode,readTimedCheckpoint, type TimingMap } from './ghareebTimedMeaning';
+import { parseTanzilAyahWords, findUniquePhrase, buildMeaningWindows, meaningIndexAt, buildMeaningPausePoints, advanceMeaningPause,normalizeMeaningPauseSeconds, smartMeaningSeconds,normalizeMeaningOffset,normalizeStudyMode,readTimedCheckpoint,normalizeRepeatCount,findReplayWordSpan, type TimingMap } from './ghareebTimedMeaning';
 import type { GhareebWord } from '@/types/quran';
 const word = (text: string, ayah = 2, surah = 2): GhareebWord => ({
   wordText: text, meaning: 'معنى', surahName: 'البقرة', surahNumber: surah, verseNumber: ayah,
@@ -108,5 +108,18 @@ describe('Ghareeb backup safety',()=>{
   });
   it('keeps existing records and never duplicates ids',()=>{
     expect(mergeMissing([{id:'a',name:'existing'}],[{id:'a',name:'backup'},{id:'b',name:'new'},{id:'b',name:'duplicate'}])).toEqual([{id:'a',name:'existing'},{id:'b',name:'new'}]);
+  });
+});
+
+describe('manual Ghareeb repetition',()=>{
+  it('accepts finite whole counts from 1 through 20 only',()=>{
+    expect(normalizeRepeatCount(1)).toBe(1);expect(normalizeRepeatCount(3)).toBe(3);expect(normalizeRepeatCount(20)).toBe(20);
+    for(const invalid of [0,-1,21,1.2,'5',NaN,Infinity,null,undefined])expect(normalizeRepeatCount(invalid)).toBe(1);
+  });
+  it('uses exact consecutive timing segments and does not include the next word',()=>{
+    const windows=[{index:2,startMs:100,endMs:250},{index:2,startMs:250,endMs:480},{index:3,startMs:480,endMs:600},{index:2,startMs:600,endMs:810}];
+    expect(findReplayWordSpan(windows,100)).toEqual({index:2,startMs:100,endMs:480});
+    expect(findReplayWordSpan(windows,480)).toEqual({index:3,startMs:480,endMs:600});
+    expect(findReplayWordSpan(windows,0)).toBeNull();
   });
 });

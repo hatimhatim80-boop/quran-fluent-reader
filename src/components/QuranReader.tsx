@@ -318,7 +318,7 @@ export function QuranReader() {
   useEffect(()=>{if(timed.status==='playing')setSelection(null);},[timed.status]);
   const handleRepeat=(kind:'word'|'ayah')=>{
     if(!timedReady)return;
-    if(timed.repeat(kind,selectedWordKey)){setTimedNextPage(null);setShowControls(false);if(timedPrefs.focusOnPlay)setHideBars(true);}
+    if(timed.repeat(kind,selectedWordKey,kind==='word'?timedPrefs.wordRepeatCount:timedPrefs.ayahRepeatCount)){setTimedNextPage(null);setShowControls(false);if(timedPrefs.focusOnPlay)setHideBars(true);}
     else toast.info(kind==='word'?'اختر كلمة أو انتظر نطق كلمة ذات توقيت موثوق.':'اختر كلمة أو شغّل التلاوة أولًا.');
   };
 
@@ -685,6 +685,9 @@ export function QuranReader() {
                 seenCount={seenCount} showSeen={timedPrefs.seenColors}
                 canReplayWord={timedReady&&timed.status!=='loading'&&(!!selectedWordKey||timed.canReplayWord)} canReplayAyah={timedReady&&timed.status!=='loading'&&(!!selectedWordKey||timed.canReplayAyah)}
                 onRepeatWord={()=>handleRepeat('word')} onRepeatAyah={()=>handleRepeat('ayah')}
+                wordRepeatCount={timedPrefs.wordRepeatCount} ayahRepeatCount={timedPrefs.ayahRepeatCount}
+                onWordRepeatCount={count=>saveTimedPrefs({wordRepeatCount:count})} onAyahRepeatCount={count=>saveTimedPrefs({ayahRepeatCount:count})}
+                repeatProgress={timed.repeatProgress}
                 onPrev={()=>{setTimedNextPage(null);setShowPageEndBanner(false);prevPage();}}
                 onNext={()=>{setTimedNextPage(null);setShowPageEndBanner(false);nextPage();}}
                 onIndex={()=>setShowIndex(true)} onPlayPause={handlePlayPause}
