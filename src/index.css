@@ -1057,13 +1057,16 @@
     );
   }
 
-  /* Word display - larger and bolder */
+  /* Preserve Quranic mark positioning without synthetic bold. */
   .ghareeb-popover__word {
-    font-weight: 700;
+    font-weight: 400;
+    font-synthesis: none;
+    letter-spacing: 0;
+    direction: rtl;
     color: var(--popover-text-resolved, hsl(var(--foreground)));
-    line-height: 1.4;
+    line-height: 2;
     margin-bottom: 10px;
-    font-family: var(--quran-font-family, 'Amiri', 'Noto Naskh Arabic', serif);
+    font-family: 'Amiri Quran', var(--quran-font-family, 'Amiri', serif);
   }
 
   /* Meaning display - single instance, readable */
