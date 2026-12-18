@@ -8,6 +8,7 @@ import {
 import { TAHFEEZ_COMPLETABLE_SESSION_TYPES, useSessionsStore, Session, SessionType, SessionGroup } from '@/stores/sessionsStore';
 import { useReviewSessionStore } from '@/stores/reviewSessionStore';
 import { useSRSStore } from '@/stores/srsStore';
+import { isGhareebSession, isGhareebReading, parsePageRange, sessionUrl } from '@/utils/ghareebSessionSafety';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -124,7 +125,7 @@ function SessionCard({
                 <div
                   className="h-full bg-primary/60 rounded-full transition-all"
                   style={{
-                    width: `${Math.min(100, ((session.currentPage - session.startPage) / (session.endPage - session.startPage)) * 100)}%`,
+                    width: `${Math.max(0, Math.min(100, ((session.currentPage - session.startPage) / (session.endPage - session.startPage)) * 100))}%`,
                   }}
                 />
               </div>
@@ -161,7 +162,7 @@ function SessionCard({
             className="shrink-0 gap-1 text-xs font-arabic h-9"
           >
             <Play className="w-3 h-3" />
-            استئناف
+            {session.status === 'completed' ? 'فتح' : 'استئناف'}
           </Button>
         </div>
 
@@ -350,8 +351,10 @@ export default function Sessions() {
       'tahfeez-memorize': 'الحفظ بالتكرار',
     };
     const name = newName.trim() || `${defaultNames[newType]} - ${new Date().toLocaleDateString('ar-SA')}`;
-    const start = parseInt(newStartPage) || 1;
-    const end = newEndPage ? parseInt(newEndPage) || undefined : undefined;
+    if (!useSessionsStore.persist.hasHydrated()) { toast.info('انتظر اكتمال تحميل الجلسات المحفوظة.'); return; }
+    const cleaned = parsePageRange(newStartPage,newEndPage);
+    if (!cleaned) { toast.error('حدد نطاق صفحات صحيحًا من 1 إلى 604، والنهاية لا تسبق البداية.'); return; }
+    const {start,end}=cleaned;
     if (newType === 'tahfeez-review') {
       if (!useSessionsStore.persist.hasHydrated()) { toast.info('انتظر اكتمال تحميل الجلسات المحفوظة.'); return; }
       const from = Number(newStartPage), to = newEndPage ? Number(newEndPage) : from;
@@ -371,6 +374,7 @@ export default function Sessions() {
     // Navigate
     const portal = SESSION_TYPE_META[newType]?.portal || '/mushaf';
     store.setActiveSession(id);
+    if (isGhareebSession(newType)) { navigate(sessionUrl({id,type:newType},false)); return; }
     if (portal === '/memorize') {
       navigate(`/memorize?sessionId=${id}`);
       return;
@@ -384,6 +388,7 @@ export default function Sessions() {
     store.setActiveSession(session.id);
     store.markSessionResumed(session.id);
     const portal = SESSION_TYPE_META[session.type]?.portal || '/mushaf';
+    if (isGhareebSession(session.type)) { navigate(sessionUrl(session)); return; }
     // Also set localStorage as fallback
     localStorage.setItem(
       portal === '/mushaf' ? 'quran-app-ghareeb-start-page' : 'quran-app-tahfeez-start-page',
@@ -441,13 +446,15 @@ export default function Sessions() {
   };
 
   const handleDuplicate = (session: Session) => {
-    store.createSession(
+    if (session.type === 'ghareeb-review' || session.type === 'ghareeb-meaning-quiz') { toast.info('أنشئ جلسة مراجعة أو تدريب جديدة من بوابة الغريب حتى لا يشترك سجل التقدم بين الجلسات.'); return; }
+    const id = store.createSession(
       `${session.name} (نسخة)`,
       session.type,
       session.startPage || 1,
       session.endPage,
       session.groupId
     );
+    if (isGhareebReading(session.type) && session.quizSettings) store.updateSession(id,{quizSettings:{ghareebTimedRecitation:session.quizSettings.ghareebTimedRecitation}});
     toast.success('تم نسخ الجلسة');
   };
 
@@ -476,6 +483,7 @@ export default function Sessions() {
 
   const sessionTypes: { type: SessionType; label: string; desc: string; icon: React.ReactNode }[] = [
     { type: 'ghareeb-read', label: 'قراءة الغريب', desc: 'قراءة المصحف مع تظليل الغريب ومعانيه', icon: <BookOpen className="w-6 h-6" /> },
+    { type: 'ghareeb-review', label: 'مراجعة غريب ذكية', desc: 'اختيار نطاق وبطاقات للمراجعة الذكية', icon: <Brain className="w-6 h-6" /> },
     { type: 'tahfeez-test', label: 'اختبار تخزين', desc: 'اختبار الحفظ بإخفاء كلمات من الآيات', icon: <FileText className="w-6 h-6" /> },
     { type: 'tahfeez-auto', label: 'اختبار تلقائي', desc: 'ظهور تلقائي تدريجي للكلمات', icon: <Zap className="w-6 h-6" /> },
     { type: 'tahfeez-review', label: 'مراجعة الحفظ', desc: 'مراجعة ذكية للآيات المحفوظة', icon: <BookMarked className="w-6 h-6" /> },

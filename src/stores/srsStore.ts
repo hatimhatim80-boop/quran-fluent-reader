@@ -152,9 +152,9 @@ interface SRSState {
   getFlaggedCards: (type?: SRSCard['type']) => SRSCard[];
   getCardsByPages: (pages: number[], type?: SRSCard['type']) => SRSCard[];
 
-  exportData: () => string;
-  importData: (json: string) => boolean;
-  clearAll: () => void;
+  exportData: (type?: SRSCard['type']) => string;
+  importData: (json: string,type?: SRSCard['type']) => boolean;
+  clearAll: (type?: SRSCard['type']) => void;
 }
 
 export const useSRSStore = create<SRSState>()(
@@ -320,34 +320,40 @@ export const useSRSStore = create<SRSState>()(
         return cards;
       },
 
-      exportData: () => {
-        return JSON.stringify({
-          version: '1.1',
-          exportedAt: new Date().toISOString(),
-          cards: get().cards,
-          reviewLogs: get().reviewLogs,
-        }, null, 2);
+      exportData: (type) => {
+        const cards = get().cards.filter(c=>!type || c.type===type);
+        const ids=new Set(cards.map(c=>c.id));
+        return JSON.stringify({version:'1.1',exportedAt:new Date().toISOString(),cards,reviewLogs:get().reviewLogs.filter(l=>ids.has(l.cardId))},null,2);
       },
-
-      importData: (json) => {
+      importData: (json,type) => {
         try {
           const data = JSON.parse(json);
-          if (data.cards) {
-            const existingIds = new Set(get().cards.map(c => c.id));
-            const newCards = (data.cards as SRSCard[]).filter(c => !existingIds.has(c.id));
-            set({
-              cards: [...get().cards, ...newCards],
-              reviewLogs: [...get().reviewLogs, ...(data.reviewLogs || [])],
-            });
-            return true;
+          if (!data || !Array.isArray(data.cards) || (data.reviewLogs !== undefined && !Array.isArray(data.reviewLogs))) return false;
+          const types=['ghareeb','tahfeez-ayah','tahfeez-words','tahfeez-word'];
+          const incoming = data.cards.filter((c: SRSCard)=>c && (!type||c.type===type));
+          const valid=(c:SRSCard)=>typeof c.id==='string'&&c.id.length>0&&types.includes(c.type)&&Number.isInteger(c.page)&&c.page>=1&&c.page<=604&&typeof c.contentKey==='string'&&typeof c.label==='string'&&c.meta&&typeof c.meta==='object'&&[c.easeFactor,c.interval,c.repetitions,c.nextReview,c.lastReview,c.createdAt].every(n=>Number.isFinite(n)&&n>=0);
+          if(incoming.some((c:SRSCard)=>!valid(c)) || (type && !incoming.length)) return false;
+          const existingIds=new Set(get().cards.map(c=>c.id));
+          const newCards:SRSCard[]=[];
+          for(const c of incoming){if(!existingIds.has(c.id)){existingIds.add(c.id);newCards.push(c);}}
+          const incomingIds=new Set(incoming.map((c:SRSCard)=>c.id));
+          const existingScopeIds=new Set([...get().cards,...newCards].filter(c=>!type||c.type===type).map(c=>c.id));
+          const seen=new Set(get().reviewLogs.map(l=>[l.cardId,l.timestamp,l.rating,l.prevInterval,l.newInterval].join('|')));
+          const logs:SRSReviewLog[]=[];
+          for(const l of data.reviewLogs||[]){
+            if(!l||!incomingIds.has(l.cardId)||!existingScopeIds.has(l.cardId)||!Number.isInteger(l.rating)||l.rating<0||l.rating>5||![l.timestamp,l.prevInterval,l.newInterval].every(n=>Number.isFinite(n)&&n>=0)) continue;
+            const key=[l.cardId,l.timestamp,l.rating,l.prevInterval,l.newInterval].join('|');
+            if(!seen.has(key)){seen.add(key);logs.push(l);}
           }
-          return false;
-        } catch {
-          return false;
-        }
+          if(newCards.length||logs.length)set({cards:[...get().cards,...newCards],reviewLogs:[...get().reviewLogs,...logs]});
+          return true;
+        } catch {return false;}
       },
-
-      clearAll: () => set({ cards: [], reviewLogs: [] }),
+      clearAll: (type) => {
+        if(!type){set({cards:[],reviewLogs:[]});return;}
+        const ids=new Set(get().cards.filter(c=>c.type===type).map(c=>c.id));
+        set({cards:get().cards.filter(c=>c.type!==type),reviewLogs:get().reviewLogs.filter(l=>!ids.has(l.cardId))});
+      },
     }),
     {
       name: 'srs.v1',

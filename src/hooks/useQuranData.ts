@@ -4,18 +4,25 @@ import { parseMushafText } from '@/utils/quranParser';
 import { loadGhareebData, getWordsForPage } from '@/utils/ghareebLoader';
 import { useDataStore } from '@/stores/dataStore';
 import { getData } from '@/services/dataSource';
+import { useSessionsStore } from '@/stores/sessionsStore';
+import { readingBounds, readingProgress, clampPage } from '@/utils/ghareebSessionSafety';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { DEFAULT_GHAREEB_SOURCE_SETTINGS, normalizeGhareebSourceSettings } from '@/services/ghareebSourceSettings';
 
 const STORAGE_KEY = 'quran-app-progress';
+const GHAREEB_FREE_KEY='quran-app-ghareeb-progress';
 
 /**
  * @param options.sessionId — when provided, page position is persisted
  *   per-session (key: `quran-app-progress-{sessionId}`) and the global
  *   key is NOT written, keeping each session's position independent.
  */
-export function useQuranData(options?: { sessionId?: string | null }) {
+export function useQuranData(options?: { sessionId?: string | null; ghareeb?: boolean; persistProgress?: boolean; initialPage?: number }) {
   const sessionId = options?.sessionId ?? null;
+  const ghareeb = options?.ghareeb === true;
+  const persistProgress = options?.persistProgress !== false;
+  const positionLoaded = useRef(false);
+  const initialPage = options?.initialPage;
   const [pages, setPages] = useState<QuranPage[]>([]);
   const [ghareebPageMap, setGhareebPageMap] = useState<Map<number, GhareebWord[]>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
@@ -36,6 +43,7 @@ export function useQuranData(options?: { sessionId?: string | null }) {
 
   // Load data on mount
   useEffect(() => {
+    let cancelled = false;
     async function loadData() {
       setIsLoading(true);
       setError(null);
@@ -46,6 +54,7 @@ export function useQuranData(options?: { sessionId?: string | null }) {
           getData('mushaf'),
           loadGhareebData(ghareebSourceSettings),
         ]);
+        if (cancelled) return;
         const loadedPages = parseMushafText(mushafText);
         
         if (loadedPages.length === 0) {
@@ -54,6 +63,32 @@ export function useQuranData(options?: { sessionId?: string | null }) {
           setPages(loadedPages);
           setGhareebPageMap(ghareebMap);
           
+          if (ghareeb) {
+            // A source change updates the dictionary, not the reading position.
+            if (!positionLoaded.current) {
+              const session = sessionId ? useSessionsStore.getState().getSession(sessionId) : undefined;
+              let saved: unknown;
+              try {
+                const key = sessionId ? `${STORAGE_KEY}-${sessionId}` : GHAREEB_FREE_KEY;
+                saved = persistProgress ? JSON.parse(localStorage.getItem(key) || (!sessionId ? localStorage.getItem(STORAGE_KEY) : null) || 'null') : null;
+                if (!sessionId && persistProgress) {
+                  const pending = localStorage.getItem('quran-app-ghareeb-pending-range');
+                  if (pending) {
+                    localStorage.removeItem('quran-app-ghareeb-pending-range');
+                    try { useSettingsStore.getState().setAutoplay(JSON.parse(pending)); } catch {}
+                  }
+                  const start = localStorage.getItem('quran-app-ghareeb-start-page');
+                  localStorage.removeItem('quran-app-ghareeb-start-page');
+                  if(start) saved={currentPage:Number(start),currentWordIndex:-1};
+                }
+              } catch (e) { console.warn('[Ghareeb] saved position unavailable', e); }
+              const progress = readingProgress(session ?? (initialPage ? {currentPage:initialPage,startPage:1,endPage:undefined} : undefined), saved, loadedPages.length);
+              setCurrentPage(progress.currentPage);
+              setCurrentWordIndex(progress.currentWordIndex);
+              positionLoaded.current = true;
+            }
+            return;
+          }
           // ── 1. تطبيق النطاق المؤقت على الـ store قبل أي شيء آخر ──
           // يُخزَّن بواسطة GhareebEntryDialog لتجاوز مشكلة zustand persist غير المتزامن
           const pendingRange = localStorage.getItem('quran-app-ghareeb-pending-range');
@@ -99,38 +134,42 @@ export function useQuranData(options?: { sessionId?: string | null }) {
           }
         }
       } catch (e) {
+        if(cancelled) return;
         setError('حدث خطأ في تحميل البيانات');
         console.error(e);
       } finally {
-        setIsLoading(false);
+        if(!cancelled) setIsLoading(false);
       }
     }
     
     loadData();
-  }, [ghareebSourceSettings.sourceMode, ghareebSourceSettings.sharedMeaningMode]);
+    return () => { cancelled = true; };
+  }, [ghareebSourceSettings.sourceMode, ghareebSourceSettings.sharedMeaningMode, ghareeb, ghareeb ? sessionId : null, persistProgress, initialPage]);
 
   // Save progress — per-session when sessionId is set, otherwise global
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
 
   useEffect(() => {
-    if (pages.length > 0) {
+    if (pages.length > 0 && (!ghareeb || (persistProgress && positionLoaded.current && !isLoading && !error))) {
       const progress: SavedProgress = {
         currentPage,
         currentWordIndex,
       };
       const key = sessionIdRef.current
         ? `${STORAGE_KEY}-${sessionIdRef.current}`
-        : STORAGE_KEY;
-      localStorage.setItem(key, JSON.stringify(progress));
+        : ghareeb ? GHAREEB_FREE_KEY : STORAGE_KEY;
+      try { localStorage.setItem(key, JSON.stringify(progress)); } catch (e) { console.warn('[QuranData] could not persist progress', e); }
       // Also update global key when no session (so ghareeb / free browsing still works)
       if (!sessionIdRef.current) {
         // no-op, already saved to STORAGE_KEY
       }
     }
-  }, [currentPage, currentWordIndex, pages.length]);
+  }, [currentPage, currentWordIndex, pages.length, ghareeb, persistProgress, isLoading, error]);
 
   const totalPages = pages.length || 604;
+  const session = ghareeb && sessionId ? useSessionsStore.getState().getSession(sessionId) : undefined;
+  const {start: minPage, end: maxPage} = readingBounds(session,totalPages);
 
   // Get current page data
   const getCurrentPageData = useCallback((): QuranPage | undefined => {
@@ -159,22 +198,22 @@ export function useQuranData(options?: { sessionId?: string | null }) {
   }, [ghareebPageMap]);
 
   const goToPage = useCallback((page: number) => {
-    const validPage = Math.max(1, Math.min(page, totalPages));
+    const validPage = ghareeb ? clampPage(page, {start:minPage,end:maxPage}) : Math.max(1, Math.min(page, totalPages));
     setCurrentPage(validPage);
     setCurrentWordIndex(-1);
-  }, [totalPages]);
+  }, [totalPages, ghareeb, minPage, maxPage]);
 
   const nextPage = useCallback(() => {
-    if (currentPage < totalPages) {
+    if (currentPage < (ghareeb ? maxPage : totalPages)) {
       goToPage(currentPage + 1);
     }
-  }, [currentPage, totalPages, goToPage]);
+  }, [currentPage, totalPages, goToPage, ghareeb, maxPage]);
 
   const prevPage = useCallback(() => {
-    if (currentPage > 1) {
+    if (currentPage > (ghareeb ? minPage : 1)) {
       goToPage(currentPage - 1);
     }
-  }, [currentPage, goToPage]);
+  }, [currentPage, goToPage, ghareeb, minPage]);
 
   return {
     pages,

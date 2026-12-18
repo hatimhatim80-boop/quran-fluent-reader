@@ -8,6 +8,7 @@ import { MeaningQuizLiveSettings } from './MeaningQuizLiveSettings';
 import { MeaningSource } from '@/hooks/useAllGhareebSources';
 import { useSessionsStore } from '@/stores/sessionsStore';
 import { useSRSStore, type SRSRating } from '@/stores/srsStore';
+import { restoreQuizHistory, quizAnswerMatches, nextUnseenQuizIndices } from '@/utils/ghareebQuizCheckpoint';
 
 /** Question type identifier (per spec): meaning_to_mushaf_word */
 export const QUIZ_TYPE_MEANING_TO_MUSHAF_WORD = 'meaning_to_mushaf_word' as const;
@@ -291,39 +292,55 @@ export function GhareebMeaningQuiz({
   }, [sessionId, updateSession]);
 
   const [questions, setQuestions] = useState<QuizQuestion[]>(() => buildQuestions(pool, allWords));
+  const [checkpoint] = useState(()=>{const saved=sessionId?useSessionsStore.getState().getSession(sessionId)?.quizSettings:undefined;return (saved?.quizCheckpoint??saved) as Record<string,unknown>|undefined;});
+  const [restored] = useState(()=>restoreQuizHistory(questions.map(q=>q.target.uniqueKey),checkpoint,initialIndex));
+  const solvedPositions=useRef(new Set(restored.solvedPositions));
+  const pendingRef=useRef(restored.pendingRateCardId);
+  const priorInput=useRef({pool,allWords,smart:config.rescheduleCorrectAsSRS});
   // Per-word stats keyed by target.uniqueKey (kept in a ref so updates don't re-render).
-  const statsRef = useRef<Map<string, WordStats>>(new Map());
+  const statsRef = useRef<Map<string, WordStats>>(new Map(Array.isArray(checkpoint?.stats) ? checkpoint.stats.filter((row:any)=>Array.isArray(row)&&typeof row[0]==='string'&&row[1]&&typeof row[1]==='object') : []));
   // History of shown question indices (into `questions`). Allows back-navigation.
-  const [history, setHistory] = useState<number[]>(() => (questions.length ? [Math.min(initialIndex ?? 0, questions.length - 1)] : []));
-  const [histPos, setHistPos] = useState<number>(0);
+  const [history, setHistory] = useState<number[]>(restored.history);
+  const [histPos, setHistPos] = useState<number>(restored.histPos);
   // Timestamp when current question became visible (for speed measurement).
   const shownAtRef = useRef<number>(performance.now());
 
-  const [score, setScore] = useState({ correct: 0, wrong: 0 });
-  const [solved, setSolved] = useState(false);
-  const [wrongCount, setWrongCount] = useState(0);
+  const [score, setScore] = useState({ correct: restored.correct, wrong: restored.wrong });
+  const [solved, setSolved] = useState(solvedPositions.current.has(restored.histPos));
+  const [wrongCount, setWrongCount] = useState(restored.wrongCount);
   /** When set, the SRS rating buttons are shown and auto-advance is blocked until the user picks a rating. */
-  const [pendingRateCardId, setPendingRateCardId] = useState<string | null>(null);
-  const [activeReviewQueue, setActiveReviewQueue] = useState<MeaningReviewQueueEntry[]>([]);
-  const [delayedReviewQueue, setDelayedReviewQueue] = useState<MeaningReviewQueueEntry[]>([]);
+  const [pendingRateCardId, setPendingRateCardId] = useState<string | null>(restored.pendingRateCardId);
+  const restoreQueue=(raw:unknown):MeaningReviewQueueEntry[]=>{
+    if(!Array.isArray(raw))return [];
+    const byKey=new Map(questions.map((q,i)=>[q.target.uniqueKey,i]));
+    return raw.flatMap(row=>row&&typeof row.key==='string'&&byKey.has(row.key)&&Number.isFinite(row.dueAt)&&Number.isFinite(row.order)&&['new','scheduled'].includes(row.kind)?[{questionIndex:byKey.get(row.key)!,dueAt:row.dueAt,order:row.order,kind:row.kind}]:[]);
+  };
+  const [activeReviewQueue, setActiveReviewQueue] = useState<MeaningReviewQueueEntry[]>(()=>config.rescheduleCorrectAsSRS ? (restored.restored&&Array.isArray(checkpoint?.activeQueue)?restoreQueue(checkpoint.activeQueue):buildMeaningReviewQueues(questions.length,restored.history[restored.histPos]??-1).activeQueue):[]);
+  const [delayedReviewQueue, setDelayedReviewQueue] = useState<MeaningReviewQueueEntry[]>(()=>restoreQueue(checkpoint?.delayedQueue));
   const [nextDueCountdown, setNextDueCountdown] = useState<string | null>(null);
   const requiresReviewDurationSelection = !!config.rescheduleCorrectAsSRS;
-  const shouldShowReviewDurationButtons = solved && requiresReviewDurationSelection;
+  const shouldShowReviewDurationButtons = solved && requiresReviewDurationSelection && !!pendingRateCardId;
   const surfaceRef = useRef<HTMLDivElement>(null);
   const advanceTimerRef = useRef<number | null>(null);
   const clearHighlightTimerRef = useRef<number | null>(null);
-  const nextQueueOrderRef = useRef(0);
+  const nextQueueOrderRef = useRef(Math.max(questions.length, ...activeReviewQueue.map(x=>x.order+1),...delayedReviewQueue.map(x=>x.order+1)));
   const questionNextReviewRef = useRef<Map<number, number>>(new Map());
 
   const idx = history[histPos];
   const current = typeof idx === 'number' ? questions[idx] : undefined;
   const isUnlimited = !config.questionLimit || config.questionLimit <= 0;
-  const limit = config.questionLimit && config.questionLimit > 0 ? config.questionLimit : Infinity;
+  const limit = config.questionLimit && config.questionLimit > 0 ? Math.min(config.questionLimit,questions.length) : Infinity;
+  const distinctShown=new Set(history).size;
+  const finished=!config.rescheduleCorrectAsSRS && !isUnlimited && distinctShown>=limit && histPos>=history.length-1 && solved;
 
   // Re-build questions when pool/allWords change.
   useEffect(() => {
+    if(priorInput.current.pool===pool&&priorInput.current.allWords===allWords&&priorInput.current.smart===config.rescheduleCorrectAsSRS)return;
+    priorInput.current={pool,allWords,smart:config.rescheduleCorrectAsSRS};
+    if(advanceTimerRef.current)window.clearTimeout(advanceTimerRef.current);
     const next = buildQuestions(pool, allWords);
-    const startIdx = next.length ? Math.min(initialIndex ?? 0, next.length - 1) : undefined;
+    const startIdx = next.length ? 0 : undefined;
+    solvedPositions.current.clear();pendingRef.current=null;setPendingRateCardId(null);setScore({correct:0,wrong:0});
     setQuestions(next);
     statsRef.current = new Map();
     questionNextReviewRef.current = new Map();
@@ -343,7 +360,7 @@ export function GhareebMeaningQuiz({
       nextQueueOrderRef.current = 0;
       setNextDueCountdown(null);
     }
-  }, [pool, allWords, initialIndex, config.rescheduleCorrectAsSRS]);
+  }, [pool, allWords, config.rescheduleCorrectAsSRS]);
 
   // On every navigation step: navigate page, record "shown" stat, reset shown timer.
   // Important: depend on histPos as well, not only `current`, because the same
@@ -351,11 +368,12 @@ export function GhareebMeaningQuiz({
   // same object reference and we still must reset `solved` / `pendingRateCardId`
   // so the review-duration buttons appear again after the next correct answer.
   useEffect(() => {
-    if (!current) return;
+    if(advanceTimerRef.current)window.clearTimeout(advanceTimerRef.current);
+    if (!current) {setSolved(false);setPendingRateCardId(null);return;}
     onNavigateToPage(current.target.pageNumber);
-    setSolved(false);
-    setWrongCount(0);
-    setPendingRateCardId(null);
+    setSolved(solvedPositions.current.has(histPos));
+    setWrongCount(histPos===restored.histPos && current.target.uniqueKey===questions[restored.history[restored.histPos]]?.target.uniqueKey ? restored.wrongCount : 0);
+    setPendingRateCardId(pendingRef.current);
     const k = current.target.uniqueKey;
     const s = statsRef.current.get(k) || { ...EMPTY_STATS };
     s.shownCount += 1;
@@ -367,24 +385,21 @@ export function GhareebMeaningQuiz({
   // Persist progress to session (if any).
   useEffect(() => {
     if (!sessionId) return;
-    const total = isUnlimited ? Math.max(history.length, 1) : Math.max(1, Math.min(limit, questions.length));
-    const done = history.length - (solved ? 0 : 1);
-    const pct = isUnlimited ? 0 : Math.min(100, Math.round((Math.max(0, done) / total) * 100));
+    const total = isUnlimited ? Math.max(history.length,1) : Math.max(1,limit);
+    const done = new Set(history.filter((_,pos)=>solvedPositions.current.has(pos))).size;
+    const pct = isUnlimited ? 0 : Math.min(100, Math.round(done/total*100));
     const session = useSessionsStore.getState().getSession(sessionId);
-    const existing = (session?.quizSettings || {}) as Record<string, unknown>;
-    updateSession(sessionId, {
-      currentPage: current?.target.pageNumber || 1,
-      lastOpenedAt: Date.now(),
-      progress: pct,
-      quizSettings: {
-        ...existing,
-        currentIndex: histPos,
-        total: isUnlimited ? history.length : Math.min(limit, questions.length),
-        correct: score.correct,
-        wrong: score.wrong,
-      },
+    if(!session)return;
+    const existing = session.quizSettings || {};
+    const saveQueue=(queue:MeaningReviewQueueEntry[])=>queue.flatMap(entry=>questions[entry.questionIndex]?[{key:questions[entry.questionIndex].target.uniqueKey,dueAt:entry.dueAt,order:entry.order,kind:entry.kind}]:[]);
+    updateSession(sessionId,{
+      currentPage:current?.target.pageNumber||session.currentPage,
+      lastOpenedAt:Date.now(),progress:pct,
+      status:finished?'completed':session.status==='completed'?'active':session.status,
+      quizSettings:{...existing,currentIndex:idx??0,total:isUnlimited?history.length:limit,correct:score.correct,wrong:score.wrong,
+        quizCheckpoint:{historyKeys:history.map(i=>questions[i]?.target.uniqueKey).filter(Boolean),histPos,correct:score.correct,wrong:score.wrong,solvedPositions:[...solvedPositions.current],wrongCount,pendingRateCardId,stats:[...statsRef.current.entries()],activeQueue:saveQueue(activeReviewQueue),delayedQueue:saveQueue(delayedReviewQueue)}}
     });
-  }, [histPos, history.length, score, solved, sessionId, current, questions.length, updateSession, isUnlimited, limit]);
+  }, [histPos, history, score, solved, sessionId, current, questions, updateSession, isUnlimited, limit, wrongCount,pendingRateCardId,activeReviewQueue,delayedReviewQueue,finished]);
 
   // Cleanup pending timers on unmount.
   useEffect(() => () => {
@@ -420,6 +435,8 @@ export function GhareebMeaningQuiz({
     activeQueue?: MeaningReviewQueueEntry[];
     delayedQueue?: MeaningReviewQueueEntry[];
   }) => {
+    if(pendingRef.current && !queueOverride)return;
+    if(advanceTimerRef.current)window.clearTimeout(advanceTimerRef.current);
     if (histPos + 1 < history.length) {
       const nextIdx = history[histPos + 1];
       console.log('[MeaningQuiz] next question selection', {
@@ -480,10 +497,11 @@ export function GhareebMeaningQuiz({
       return;
     }
 
-    if (!isUnlimited && history.length >= limit) return;
+    if (!isUnlimited && distinctShown >= limit) return;
     const mode = (config.randomMode || 'smart') as 'fair' | 'smart' | 'mushaf' | 'leastShown';
     const avoidId = current?.id;
-    const candidateIndices = questions.map((_, questionIndex) => questionIndex);
+    const unseen=nextUnseenQuizIndices(questions.length,history);
+    const candidateIndices = unseen.length ? unseen : questions.map((_, questionIndex) => questionIndex);
     const nextIdx = pickNextIndex(candidateIndices, questions, statsRef.current, mode, avoidId);
     console.log('[MeaningQuiz] next question selection', {
       totalWords: questions.length,
@@ -505,6 +523,7 @@ export function GhareebMeaningQuiz({
     delayedReviewQueue,
     isUnlimited,
     limit,
+    distinctShown,
     current,
   ]);
 
@@ -515,10 +534,14 @@ export function GhareebMeaningQuiz({
   }, [config.rescheduleCorrectAsSRS, current, solved, pendingRateCardId, activeReviewQueue, delayedReviewQueue, goNext]);
 
   const goPrev = useCallback(() => {
+    if(pendingRef.current)return;
+    if(advanceTimerRef.current)window.clearTimeout(advanceTimerRef.current);
     setHistPos((prev) => (prev > 0 ? prev - 1 : prev));
   }, []);
 
   const reshuffle = useCallback(() => {
+    if(advanceTimerRef.current)window.clearTimeout(advanceTimerRef.current);
+    solvedPositions.current.clear();pendingRef.current=null;setPendingRateCardId(null);
     const next = buildQuestions(pool, allWords);
     const startIdx = next.length ? Math.floor(Math.random() * next.length) : undefined;
     setQuestions(next);
@@ -569,7 +592,7 @@ export function GhareebMeaningQuiz({
     for (const el of Array.from(words)) {
       const txt = (el.textContent || '').trim();
       if (!txt) continue;
-      if (current.acceptableCanon.has(canonicalize(txt))) return el;
+      if (!el.hasAttribute('data-ghareeb-key') && current.acceptableCanon.has(canonicalize(txt))) return el;
     }
     return null;
   }, [current]);
@@ -618,21 +641,13 @@ export function GhareebMeaningQuiz({
 
     // Match by uniqueKey (most accurate) OR canonical text in acceptable set.
     const clickedKey = wordEl.getAttribute('data-ghareeb-key') || '';
-    const clickedCanon = canonicalize(clickedRaw);
-    const clickedFlat = hamzaFlatten(clickedRaw);
-    const acceptableFlat = new Set<string>();
-    current.acceptableCanon.forEach((c) => acceptableFlat.add(hamzaFlatten(c)));
-    const isMatch =
-      (clickedKey && current.acceptableKeys.has(clickedKey)) ||
-      current.acceptableCanon.has(clickedCanon) ||
-      acceptableFlat.has(clickedFlat) ||
-      Array.from(current.acceptableCanon).some((c) =>
-        canonicalFormsCompatible(c, clickedRaw),
-      );
+    const isMatch=quizAnswerMatches(clickedKey,current.acceptableKeys,canonicalize(clickedRaw),current.acceptableCanon);
 
     if (isMatch) {
       // Apply correct highlight and HOLD it for the configured duration.
       wordEl.classList.add('mq-correct');
+      if(solvedPositions.current.has(histPos))return;
+      solvedPositions.current.add(histPos);
       setSolved(true);
       setScore((s) => ({ ...s, correct: s.correct + 1 }));
 
@@ -641,6 +656,7 @@ export function GhareebMeaningQuiz({
       const bucket = speedBucket(elapsed);
       const k = current.target.uniqueKey;
       const st = statsRef.current.get(k) || { ...EMPTY_STATS };
+      const firstCorrect = st.correctCount===0;
       st.correctCount += 1;
       st.lastAnswerTimeMs = Math.round(elapsed);
       if (bucket === 'fast') st.fastCorrectCount += 1;
@@ -699,35 +715,13 @@ export function GhareebMeaningQuiz({
         blockedReasons: reasonsBlocked,
       });
 
-      setPendingRateCardId(config.rescheduleCorrectAsSRS ? (pendingId || `ghareeb_${current.target.uniqueKey}`) : null);
+      pendingRef.current=config.rescheduleCorrectAsSRS ? (pendingId || `ghareeb_${current.target.uniqueKey}`) : null;
+      setPendingRateCardId(pendingRef.current);
 
-      // Re-queue this question N more times (spec: correctWordReviewRepeatCount).
-      const repeat = Math.max(0, config.correctWordReviewRepeatCount || 0);
+      // Add the specified repetitions once per distinct word, not again after each repeat.
+      const repeat = Math.max(0,Math.min(20,Math.trunc(config.correctWordReviewRepeatCount||0)));
+      if(!config.rescheduleCorrectAsSRS && firstCorrect && repeat>0)setHistory(h=>[...h,...Array(repeat).fill(idx)]);
 
-      if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
-      if (clearHighlightTimerRef.current) window.clearTimeout(clearHighlightTimerRef.current);
-
-      const hold = Math.max(300, config.correctHighlightDurationMs);
-      // BLOCK auto-advance whenever rating buttons are pending.
-      if (config.autoAdvance && !config.rescheduleCorrectAsSRS) {
-        // Advance ONLY after the highlight hold duration completes.
-        advanceTimerRef.current = window.setTimeout(() => {
-          // Re-queue (insert same question index ahead) if requested.
-          if (repeat > 0) {
-            setHistory((h) => {
-              const next = [...h];
-              const startInsert = histPos + 1;
-              for (let i = 0; i < repeat; i++) {
-                const remaining = next.length - startInsert;
-                const offset = Math.floor(Math.random() * Math.max(1, remaining + 1));
-                next.splice(startInsert + offset, 0, idx);
-              }
-              return next;
-            });
-          }
-          goNext();
-        }, hold);
-      }
     } else {
       // Wrong answer.
       wordEl.classList.add('mq-wrong');
@@ -807,7 +801,7 @@ export function GhareebMeaningQuiz({
       isDueNow: newNextReviewAt <= now,
     });
 
-    setPendingRateCardId(null);
+    pendingRef.current=null;setPendingRateCardId(null);
     setActiveReviewQueue(nextActiveQueue);
     setDelayedReviewQueue(nextDelayedQueue);
     setNextDueCountdown(getMeaningNextDueCountdownLabel(nextDelayedQueue, now));
@@ -816,6 +810,13 @@ export function GhareebMeaningQuiz({
     goNext('review_duration_selected', { activeQueue: nextActiveQueue, delayedQueue: nextDelayedQueue });
   }, [pendingRateCardId, idx, current, activeReviewQueue, delayedReviewQueue, clearAllHighlights, goNext]);
 
+  // Auto advance is tied to the current solved question and cleaned up on navigation or closing.
+  useEffect(()=>{
+    if(!solved || !config.autoAdvance || config.rescheduleCorrectAsSRS || finished || showLiveSettings || pendingRateCardId)return;
+    const timer=window.setTimeout(()=>goNext(),Math.max(300,config.correctHighlightDurationMs));
+    advanceTimerRef.current=timer;
+    return ()=>{window.clearTimeout(timer);if(advanceTimerRef.current===timer)advanceTimerRef.current=null;};
+  },[solved,config.autoAdvance,config.rescheduleCorrectAsSRS,config.correctHighlightDurationMs,finished,showLiveSettings,pendingRateCardId,goNext]);
   if (questions.length === 0) {
     return (
       <div className="p-6 text-center font-arabic" dir="rtl">
@@ -835,7 +836,7 @@ export function GhareebMeaningQuiz({
         </div>
       );
     }
-    return null;
+    return <div className="p-6 text-center space-y-3 font-arabic" dir="rtl"><p>انتهت البطاقات المتاحة في هذه الجولة.</p><Button onClick={onClose}>إنهاء</Button><Button variant="outline" onClick={reshuffle}>إعادة التدريب</Button></div>;
   }
 
   // Dynamic correct color based on config.
@@ -913,7 +914,7 @@ export function GhareebMeaningQuiz({
         <div className="flex items-center gap-2">
           <span className="font-arabic text-sm font-bold text-primary">المعنى ← الكلمة في المصحف</span>
           <span className="text-xs text-muted-foreground font-arabic">
-            {histPos + 1} / {isUnlimited ? '∞' : Math.min(limit, questions.length)} · ✓{score.correct} · ✗{score.wrong}
+            {isUnlimited ? histPos+1 : Math.min(distinctShown,limit)} / {isUnlimited ? '∞' : limit} · ✓{score.correct} · ✗{score.wrong}
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -927,10 +928,10 @@ export function GhareebMeaningQuiz({
           <button onClick={reshuffle} title="إعادة الخلط" className="nav-button w-7 h-7 rounded-full">
             <Shuffle className="w-3.5 h-3.5" />
           </button>
-          <button onClick={goPrev} disabled={histPos <= 0} className="nav-button w-7 h-7 rounded-full disabled:opacity-30">
+          <button onClick={goPrev} disabled={histPos <= 0 || !!pendingRateCardId} className="nav-button w-7 h-7 rounded-full disabled:opacity-30">
             <ChevronRight className="w-4 h-4" />
           </button>
-          <button onClick={() => goNext()} disabled={!isUnlimited && history.length >= limit && histPos >= history.length - 1} className="nav-button w-7 h-7 rounded-full disabled:opacity-30">
+          <button onClick={() => goNext()} disabled={!!pendingRateCardId || (!isUnlimited && distinctShown >= limit && histPos >= history.length - 1)} className="nav-button w-7 h-7 rounded-full disabled:opacity-30">
             <ChevronLeft className="w-4 h-4" />
           </button>
           <button onClick={onClose} className="nav-button w-7 h-7 rounded-full mr-2">
@@ -1030,12 +1031,12 @@ export function GhareebMeaningQuiz({
       )}
       {solved && !shouldShowReviewDurationButtons && (
         <div className="border-t border-border bg-card/60 px-4 py-2 text-center shrink-0">
-          {!config.autoAdvance ? (
+          {finished ? <p className="font-semibold font-arabic text-primary">انتهى التدريب · {score.correct} صحيح · {score.wrong} محاولة غير صحيحة</p> : !config.autoAdvance ? (
             <Button
               size="sm"
               variant="default"
               onClick={() => { clearAllHighlights(); goNext(); }}
-              disabled={!isUnlimited && history.length >= limit && histPos >= history.length - 1}
+              disabled={!isUnlimited && distinctShown >= limit && histPos >= history.length - 1}
               className="font-arabic"
             >
               السؤال التالي
@@ -1045,7 +1046,7 @@ export function GhareebMeaningQuiz({
               ينتقل تلقائياً بعد {(config.correctHighlightDurationMs / 1000).toFixed(1)} ث...
             </p>
           )}
-          {!isUnlimited && history.length >= limit && histPos >= history.length - 1 && (
+          {!isUnlimited && distinctShown >= limit && histPos >= history.length - 1 && (
             <div className="mt-2 flex items-center justify-center gap-2">
               <Button size="sm" variant="outline" className="font-arabic gap-1" onClick={reshuffle}>
                 <RotateCcw className="w-3.5 h-3.5" />

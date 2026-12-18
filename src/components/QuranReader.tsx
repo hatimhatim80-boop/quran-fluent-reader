@@ -26,7 +26,8 @@ import { useHighlightOverrideStore } from '@/stores/highlightOverrideStore';
 import { useTahfeezStore } from '@/stores/tahfeezStore';
 import { useSRSStore } from '@/stores/srsStore';
 import { useSessionsStore } from '@/stores/sessionsStore';
-import { SURAH_INFO, SURAH_NAMES } from '@/utils/quranPageIndex';
+import { isGhareebReading, readingBounds, pageScope, nextReadingPage } from '@/utils/ghareebSessionSafety';
+import { toast } from 'sonner';
 import { Loader2, List, SlidersHorizontal, ChevronRight, ChevronLeft, Eye, EyeOff, GraduationCap, X, Settings, RotateCcw, Target } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { GhareebEntryDialog, GhareebEntryResetButton } from './GhareebEntryDialog';
@@ -36,35 +37,22 @@ import { GhareebSourceSettings } from './GhareebSourceSettings';
 import { GhareebMeaningQuizSetup, MeaningQuizConfig, DEFAULT_MEANING_QUIZ_CONFIG } from './GhareebMeaningQuizSetup';
 import { GhareebMeaningQuiz } from './GhareebMeaningQuiz';
 
-const JUZ_DATA_READER = [
-  { number: 1, page: 1 }, { number: 2, page: 22 }, { number: 3, page: 42 },
-  { number: 4, page: 62 }, { number: 5, page: 82 }, { number: 6, page: 102 },
-  { number: 7, page: 121 }, { number: 8, page: 142 }, { number: 9, page: 162 },
-  { number: 10, page: 182 }, { number: 11, page: 201 }, { number: 12, page: 222 },
-  { number: 13, page: 242 }, { number: 14, page: 262 }, { number: 15, page: 282 },
-  { number: 16, page: 302 }, { number: 17, page: 322 }, { number: 18, page: 342 },
-  { number: 19, page: 362 }, { number: 20, page: 382 }, { number: 21, page: 402 },
-  { number: 22, page: 422 }, { number: 23, page: 442 }, { number: 24, page: 462 },
-  { number: 25, page: 482 }, { number: 26, page: 502 }, { number: 27, page: 522 },
-  { number: 28, page: 542 }, { number: 29, page: 562 }, { number: 30, page: 582 },
-];
-
-const SURAHS_READER = Object.entries(SURAH_NAMES).map(([name, number]) => ({
-  number, name,
-  startPage: SURAH_INFO[number]?.[0] || 1,
-})).sort((a, b) => a.number - b.number);
-
+const NO_RENDERED_WORDS:GhareebWord[]=[];
 export function QuranReader() {
   const [searchParams] = useSearchParams();
   const routeSessionId = searchParams.get('sessionId');
   const isResumeParam = searchParams.get('resume') === '1';
-  const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-  const resolvedSessionId = routeSessionId || activeSessionId;
+  const resolvedSessionId = routeSessionId;
+  const routeSession = useSessionsStore(s=>s.sessions.find(x=>x.id===resolvedSessionId));
+  const activeSessionType = routeSession?.type;
+  const readingSession = isGhareebReading(activeSessionType);
+  const readerSessionId = readingSession ? resolvedSessionId : null;
   const {
     pages, isLoading, error, currentPage, currentWordIndex, setCurrentWordIndex,
     totalPages, getCurrentPageData, getPageGhareebWords, allGhareebWords,
     goToPage, nextPage, prevPage, ghareebPageMap,
-  } = useQuranData({ sessionId: resolvedSessionId });
+  } = useQuranData({ sessionId: readerSessionId, ghareeb:true, persistProgress:!resolvedSessionId || readingSession, initialPage:!readingSession ? routeSession?.startPage : undefined });
+  const bounds = readingBounds(readingSession ? routeSession : undefined,totalPages);
 
   const settings = useSettingsApplier();
   const clearAllOverrides = useHighlightOverrideStore((s) => s.clearAllOverrides);
@@ -75,17 +63,10 @@ export function QuranReader() {
 
   // Auto-save session progress
   const updateSession = useSessionsStore((s) => s.updateSession);
-  const activeSessionType = useSessionsStore((s) => {
-    const id = routeSessionId || s.activeSessionId;
-    return id ? s.sessions.find((session) => session.id === id)?.type : undefined;
-  });
-  
   useEffect(() => {
-    if (resolvedSessionId) {
-      updateSession(resolvedSessionId, { currentPage, lastOpenedAt: Date.now() });
-    }
-  }, [currentPage, resolvedSessionId, updateSession]);
-
+    if (readerSessionId && !isLoading && !error && pages.length) updateSession(readerSessionId, { currentPage, lastOpenedAt: Date.now() });
+  }, [currentPage, readerSessionId, updateSession, isLoading, error, pages.length]);
+  
   const [renderedWords, setRenderedWords] = useState<GhareebWord[]>([]);
   const [renderedPage, setRenderedPage] = useState(0);
   const [timedNextPage, setTimedNextPage] = useState<number | null>(null);
@@ -147,13 +128,13 @@ export function QuranReader() {
   // Loads BOTH source books independently of the global ghareeb source so the
   // saved per-quiz `meaningSource` is honored on resume.
   useEffect(() => {
-    if (!isResumeParam || !isMeaningQuizParam || activeSessionType !== 'ghareeb-meaning-quiz') return;
+    if (!isMeaningQuizParam || activeSessionType !== 'ghareeb-meaning-quiz') return;
     if (!resolvedSessionId) return;
     const session = useSessionsStore.getState().getSession(resolvedSessionId);
     if (!session) return;
     const qs = (session.quizSettings || {}) as Record<string, unknown>;
-    const pagesScope = (qs.pages as number[]) || [];
-    const cfg = (qs.config as MeaningQuizConfig) || DEFAULT_MEANING_QUIZ_CONFIG;
+    const pagesScope = Array.isArray(qs.pages) ? qs.pages.filter(p=>Number.isInteger(p)&&p>=1&&p<=604) as number[] : [];
+    const cfg = { ...DEFAULT_MEANING_QUIZ_CONFIG, ...(qs.config as Partial<MeaningQuizConfig> || {}) };
     const initIdx = Math.max(0, Number(qs.currentIndex) || 0);
     let cancelled = false;
     (async () => {
@@ -164,22 +145,25 @@ export function QuranReader() {
       const flat: GhareebWord[] = [];
       map.forEach((words) => words.forEach((w) => flat.push(w)));
       const filteredAll = filterWordsByMeaningSource(flat, cfg.meaningSource || 'muyassar');
-      const pool = pagesScope.length > 0
-        ? filteredAll.filter((w) => pagesScope.includes(w.pageNumber))
-        : filteredAll;
-      if (pool.length === 0) return;
+      const scoped = pagesScope.length > 0 ? filteredAll.filter(w=>pagesScope.includes(w.pageNumber)) : filteredAll;
+      const keys = Array.isArray(qs.poolKeys) ? qs.poolKeys.filter(k=>typeof k==='string') as string[] : [];
+      const byKey = new Map(scoped.map(w=>[w.uniqueKey,w]));
+      const pool = keys.length ? keys.flatMap(k=>byKey.has(k)?[byKey.get(k)!]:[]) : scoped;
+      if (!pool.length) { toast.error('لم تعد كلمات الجلسة متاحة؛ اختر مصدر الغريب أو أنشئ تدريبًا جديدًا.'); setMqMode('setup'); return; }
+      if(keys.length && pool.length!==keys.length) toast.warning('بعض كلمات الجلسة لم تعد متاحة في البيانات الحالية.');
       const limit = cfg.questionLimit;
-      const finalPool = limit && limit > 0 ? pool.slice(0, limit) : pool;
+      const finalPool = keys.length || qs.smartReview ? pool : limit && limit > 0 ? pool.slice(0, limit) : pool;
       setMqPool(finalPool);
       setMqAllWords(filteredAll);
       setMqConfig(cfg);
       setMqSessionId(resolvedSessionId);
       setMqInitialIndex(initIdx);
       setMqMode('quiz');
-    })();
+    })().catch(()=>{ if(!cancelled){toast.error('تعذر تحميل التدريب المحفوظ. أعد المحاولة من بوابة الجلسات.');setMqMode('setup');} });
     return () => { cancelled = true; };
   }, [isResumeParam, isMeaningQuizParam, activeSessionType, resolvedSessionId]);
 
+  const ignoreOverlayNavigation = useCallback((_page:number)=>{},[]);
   const pageData = getCurrentPageData();
   const pageWords = getPageGhareebWords;
 
@@ -211,125 +195,24 @@ export function QuranReader() {
   const autoAdvancePageRef = React.useRef(autoAdvancePage);
   useEffect(() => { autoAdvancePageRef.current = autoAdvancePage; }, [autoAdvancePage]);
 
-  // Read range settings ALWAYS from store directly (never stale)
   const getGhareebPagesRange = useCallback((): number[] | null => {
-    const s = useSettingsStore.getState().settings.autoplay;
-    const rangeType = s.ghareebRangeType;
-    const rangeFrom = s.ghareebRangeFrom;
-    const rangeTo = s.ghareebRangeTo;
-
-    console.log('[getGhareebPagesRange] type:', rangeType, 'from:', rangeFrom, 'to:', rangeTo);
-
-    if (rangeType === 'all') return null;
-
-    if (rangeType === 'page-range') {
-      const from = Math.min(rangeFrom, rangeTo);
-      const to = Math.max(rangeFrom, rangeTo);
-      const pages: number[] = [];
-      for (let p = from; p <= Math.min(to, 604); p++) pages.push(p);
-      return pages;
-    }
-    if (rangeType === 'surah') {
-      const from = Math.min(rangeFrom, rangeTo);
-      const to = Math.max(rangeFrom, rangeTo);
-      const startSurahInfo = SURAH_INFO[from];
-      if (!startSurahInfo) return null;
-      const startPage = startSurahInfo[0];
-      const nextSurah = SURAHS_READER.find(s => s.number === to + 1);
-      const endPage = nextSurah ? nextSurah.startPage - 1 : 604;
-      const pages: number[] = [];
-      for (let p = startPage; p <= Math.min(endPage, 604); p++) pages.push(p);
-      return pages;
-    }
-    if (rangeType === 'juz') {
-      const from = Math.min(rangeFrom, rangeTo);
-      const to = Math.max(rangeFrom, rangeTo);
-      const startPage = JUZ_DATA_READER[Math.max(0, from - 1)]?.page || 1;
-      const endPage = to < 30 ? (JUZ_DATA_READER[to]?.page || 605) - 1 : 604;
-      const pages: number[] = [];
-      for (let p = startPage; p <= endPage; p++) pages.push(p);
-      return pages;
-    }
-    if (rangeType === 'hizb') {
-      const from = Math.min(rangeFrom, rangeTo);
-      const to = Math.max(rangeFrom, rangeTo);
-      const fromJuzIdx = Math.floor((from - 1) / 2);
-      const toJuzIdx = Math.floor((to - 1) / 2);
-      const isSecondHalf = (from - 1) % 2 === 1;
-      const toIsSecondHalf = (to - 1) % 2 === 1;
-      const fromJuz = JUZ_DATA_READER[fromJuzIdx];
-      const toJuzEntry = JUZ_DATA_READER[toJuzIdx];
-      if (!fromJuz || !toJuzEntry) return null;
-      const startPage = isSecondHalf
-        ? Math.floor((fromJuz.page + (JUZ_DATA_READER[fromJuzIdx + 1]?.page || 605)) / 2)
-        : fromJuz.page;
-      let endPage: number;
-      if (toIsSecondHalf) {
-        endPage = (toJuzIdx + 1 < 30 ? (JUZ_DATA_READER[toJuzIdx + 1]?.page || 605) : 605) - 1;
-      } else {
-        const juzEnd = JUZ_DATA_READER[toJuzIdx + 1]?.page || 605;
-        endPage = Math.floor((toJuzEntry.page + juzEnd) / 2) - 1;
-      }
-      const pages: number[] = [];
-      for (let p = startPage; p <= Math.min(endPage, 604); p++) pages.push(p);
-      return pages;
-    }
-    return null;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // ── Check if current page is last in range ─────────────────────────────────
-  const isLastPageInRange = useCallback((): boolean => {
-    const range = getGhareebPagesRange();
-    if (!range) return currentPage >= totalPages;
-    const idx = range.indexOf(currentPageRef.current);
-    return idx === range.length - 1;
-  }, [getGhareebPagesRange, currentPage, totalPages]);
-
-  // ── handlePageFinished: called by useAutoPlay when words end (banner mode) ──
-  const handlePageFinished = useCallback(() => {
-    console.log('[handlePageFinished] Showing end-of-page banner');
-    setShowPageEndBanner(true);
-  }, []);
-
+    const session = readerSessionId ? useSessionsStore.getState().getSession(readerSessionId) : undefined;
+    if(session) return session.endPage ? pageScope('page-range',readingBounds(session).start,readingBounds(session).end) : null;
+    const s=useSettingsStore.getState().settings.autoplay;
+    return pageScope(s.ghareebRangeType,s.ghareebRangeFrom,s.ghareebRangeTo);
+  },[readerSessionId]);
+  const isLastPageInRange = useCallback(() => nextReadingPage(currentPage,getGhareebPagesRange(),true,bounds)===null,[currentPage,getGhareebPagesRange,bounds.start,bounds.end]);
   const handlePageEnd = useCallback(() => {
-    const curPage = currentPageRef.current;
-    setShowPageEndBanner(false);
-    // Always read LIVE from store — no stale closure possible
-    const range = getGhareebPagesRange();
-    const hasRange = range !== null;
-
-    // If a specific range is defined, always advance within it (regardless of autoAdvancePage setting)
-    // If no range (all), respect the autoAdvancePage setting
-    if (!hasRange && !autoAdvancePageRef.current) {
-      console.log('[handlePageEnd] ⛔ blocked: no range and autoAdvancePage is off');
-      return;
-    }
-
-    console.log('[handlePageEnd] ✅ called. curPage:', curPage, 'range:', range ? `${range[0]}-${range[range.length-1]} (${range.length} pages)` : 'all', 'curPageInRange:', range?.indexOf(curPage));
-
-    if (range) {
-      const idx = range.indexOf(curPage);
-      if (idx >= 0 && idx < range.length - 1) {
-        console.log('[handlePageEnd] → going to page', range[idx + 1]);
-        goToPage(range[idx + 1]);
-      } else if (idx < 0) {
-        console.log('[handlePageEnd] ⚠️ page not in range → jumping to range start:', range[0]);
-        goToPage(range[0]);
-      } else {
-        console.log('[handlePageEnd] ⛔ end of range reached at page', curPage);
-      }
-    } else {
-      nextPage();
-    }
-  // goToPage and nextPage are stable from useQuranData
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [goToPage, nextPage, getGhareebPagesRange]);
+    const next = nextReadingPage(currentPageRef.current,getGhareebPagesRange(),autoAdvancePageRef.current,bounds);
+    if(next===null){setShowPageEndBanner(true);return false;}
+    setShowPageEndBanner(false);goToPage(next);return true;
+  },[getGhareebPagesRange,bounds.start,bounds.end,goToPage]);
 
   const {
     isPlaying, speed, setSpeed, play, pause, resume, stop, nextWord, prevWord, jumpTo,
   } = useAutoPlay({
-    words: renderedWords,
+    words: renderedPage === currentPage ? renderedWords : NO_RENDERED_WORDS,
+    wordsReady: renderedPage===currentPage&&!isLoading,
     currentWordIndex,
     setCurrentWordIndex,
     onPageEnd: handlePageEnd,
@@ -337,19 +220,15 @@ export function QuranReader() {
     currentPage,
   });
 
-  const timedReady = timedEnabled && renderedPage === currentPage && !isLoading && !showSRS && mqMode === 'closed' && !tahfeezMode;
+  const timedReady = timedEnabled && renderedPage === currentPage && !isLoading && !showSRS && mqMode === 'closed' && !tahfeezMode && !showEntryDialog;
   const timed = useGhareebTimedRecitation({
     enabled: timedReady, page: pageData, words: renderedWords,
     reciterId: timedPrefs.reciterId, rate: timedPrefs.rate,
     onMeaning: index => { if (index >= 0) setCurrentWordIndex(index); },
     onPageComplete: () => {
       const cur = currentPageRef.current;
-      const range = getGhareebPagesRange();
-      const pos = range?.indexOf(cur) ?? -1;
-      const next = range ? (pos >= 0 ? range[pos + 1] : undefined)
-        : (autoAdvancePageRef.current && cur < totalPages ? cur + 1 : undefined);
-      const session = resolvedSessionId ? useSessionsStore.getState().getSession(resolvedSessionId) : undefined;
-      if (next && next <= totalPages && (!session?.endPage || next <= session.endPage)) {
+      const next = nextReadingPage(cur,getGhareebPagesRange(),autoAdvancePageRef.current,bounds);
+      if (next !== null) {
         setTimedNextPage(next);
         goToPage(next);
       }
@@ -365,6 +244,7 @@ export function QuranReader() {
       void timed.start();
     }
   }, [timedNextPage, currentPage, timedReady, timed.start]);
+  useEffect(()=>{if(showSRS || mqMode!=='closed' || showEntryDialog || isLoading){pause();setTimedNextPage(null);}},[showSRS,mqMode,showEntryDialog,isLoading,pause]);
   useKeepAwake(keepScreenAwake && (isPlaying || timed.status === 'playing'));
 
   const handleRenderedWordsChange = useCallback((words: GhareebWord[]) => {
@@ -373,13 +253,14 @@ export function QuranReader() {
     setRenderedPage(currentPage);
   }, [settings.debugMode, currentPage]);
 
+  useEffect(()=>{if(renderedPage===currentPage && currentWordIndex>=renderedWords.length && currentWordIndex>=0)setCurrentWordIndex(-1);},[renderedPage,currentPage,currentWordIndex,renderedWords.length,setCurrentWordIndex]);
   const handleWordClick = useCallback((_: GhareebWord, index: number) => {
     if (timedEnabled) { timed.stop(); setTimedNextPage(null); setCurrentWordIndex(index); return; }
     jumpTo(index);
     // Start autoplay on word click if setting enabled OR bars are hidden
     if ((autoPlayOnWordClick || hideBars) && !isPlaying) {
       // Use resume() instead of play() to start from the clicked word, not from 0
-      setTimeout(() => resume(), 50);
+      resume();
     }
   }, [jumpTo, autoPlayOnWordClick, hideBars, isPlaying, resume, timedEnabled, timed.stop, setCurrentWordIndex]);
 
@@ -391,8 +272,8 @@ export function QuranReader() {
       else if (timedReady) void timed.start();
       return;
     }
-    isPlaying ? pause() : play();
-  }, [isPlaying, play, pause, timedEnabled, timedReady, timed.status, timed.pause, timed.resume, timed.stop, timed.start]);
+    if(isPlaying) pause(); else if(currentWordIndex>=0 && currentWordIndex<renderedWords.length) resume(); else play();
+  }, [isPlaying, play, pause, resume, currentWordIndex, renderedWords.length, timedEnabled, timedReady, timed.status, timed.pause, timed.resume, timed.stop, timed.start]);
 
   // ── Banner action handlers ────────────────────────────────────────────────
   const handleBannerRepeat = useCallback(() => {
@@ -402,8 +283,9 @@ export function QuranReader() {
 
   const handleBannerNextPage = useCallback(() => {
     setShowPageEndBanner(false);
-    handlePageEnd();
-  }, [handlePageEnd]);
+    const next=nextReadingPage(currentPageRef.current,getGhareebPagesRange(),true,bounds);
+    if(next!==null) goToPage(next);
+  }, [getGhareebPagesRange,bounds.start,bounds.end,goToPage]);
 
   const handleBannerRevealAll = useCallback(() => {
     const lastIdx = renderedWords.length - 1;
@@ -501,7 +383,7 @@ export function QuranReader() {
     <div className="bg-background flex min-h-screen" dir="rtl" ref={contentRef}>
       <DiagnosticModeBadge />
       <FirstTimeSetupDialog open={showFirstTimeSetup} onClose={() => setShowFirstTimeSetup(false)} />
-      <GhareebEntryDialog open={showEntryDialog} onClose={() => setShowEntryDialog(false)} />
+      <GhareebEntryDialog open={showEntryDialog} onClose={() => setShowEntryDialog(false)} onApply={page=>{if(page!==undefined)goToPage(page);}} />
 
       {/* SRS Review Panel */}
       {showSRS && (
@@ -512,9 +394,9 @@ export function QuranReader() {
               pageWords={pageWords}
               allWords={allGhareebWords}
               currentPage={currentPage}
-              resumeSessionId={isResumeParam && activeSessionType === 'ghareeb-review' ? resolvedSessionId : null}
+              resumeSessionId={activeSessionType === 'ghareeb-review' ? resolvedSessionId : null}
               resumeMeaningQuizSessionId={isResumeParam && isMeaningQuizParam && activeSessionType === 'ghareeb-meaning-quiz' ? resolvedSessionId : null}
-              onNavigateToPage={goToPage}
+              onNavigateToPage={ignoreOverlayNavigation}
               renderPageWithHighlight={(pg, wordKey, highlightStyle) => {
                 const pgData = pages.find(p => p.pageNumber === pg);
                 if (!pgData) return null;
@@ -589,7 +471,7 @@ export function QuranReader() {
                 sessionId={mqSessionId}
                 initialIndex={mqInitialIndex}
                 onClose={() => setMqMode('closed')}
-                onNavigateToPage={goToPage}
+                onNavigateToPage={ignoreOverlayNavigation}
                 onSourceChange={async (src) => {
                   // Re-load both source books and re-filter pool/allWords for new source.
                   const { loadGhareebData } = await import('@/utils/ghareebLoader');
@@ -612,6 +494,8 @@ export function QuranReader() {
                   }
                   const limit = mqConfig.questionLimit;
                   const finalPool = limit && limit > 0 ? newPool.slice(0, limit) : newPool;
+                  if(mqSessionId){const sess=useSessionsStore.getState().getSession(mqSessionId); if(sess)updateSession(mqSessionId,{quizSettings:{...sess.quizSettings,poolKeys:finalPool.map(w=>w.uniqueKey),quizCheckpoint:undefined,currentIndex:0,correct:0,wrong:0}});}
+                  setMqInitialIndex(0);
                   setMqAllWords(filteredAll);
                   setMqPool(finalPool);
                   setMqConfig({ ...mqConfig, meaningSource: src });
@@ -669,7 +553,7 @@ export function QuranReader() {
                   onRefreshData={() => window.location.reload()}
                   onForceRebuild={() => window.location.reload()}
                 />
-                <GhareebEntryResetButton onReset={() => setShowEntryDialog(true)} />
+                {!resolvedSessionId && <GhareebEntryResetButton onReset={() => setShowEntryDialog(true)} />}
               </div>
             </div>
           </div>
@@ -693,6 +577,7 @@ export function QuranReader() {
             onStop={() => { setTimedNextPage(null); timed.stop(); setCurrentWordIndex(-1); }}
           />
         )}
+        {readingSession && <div className="mx-auto w-full max-w-2xl px-3 pt-1 font-arabic text-xs text-muted-foreground" role="status">{routeSession?.name} · ص {bounds.start}–{bounds.end}</div>}
         {/* Page Content */}
         <div
           className="w-full max-w-2xl mx-auto px-1 sm:px-3 py-2 sm:py-6"
@@ -729,8 +614,8 @@ export function QuranReader() {
             <div className="flex items-center justify-between gap-1">
               <div className="flex items-center gap-1">
                 <button
-                  onClick={() => goToPage(1)}
-                  disabled={currentPage <= 1}
+                  onClick={() => goToPage(bounds.start)}
+                  disabled={currentPage <= bounds.start}
                   className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
                   title="الصفحة الأولى"
                 >
@@ -738,7 +623,7 @@ export function QuranReader() {
                 </button>
                 <button
                   onClick={prevPage}
-                  disabled={currentPage <= 1}
+                  disabled={currentPage <= bounds.start}
                   className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
                   title="الصفحة السابقة"
                 >
@@ -830,15 +715,15 @@ export function QuranReader() {
               <div className="flex items-center gap-1">
                 <button
                   onClick={nextPage}
-                  disabled={currentPage >= totalPages}
+                  disabled={currentPage >= bounds.end}
                   className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
                   title="الصفحة التالية"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
                 <button
-                  onClick={() => goToPage(totalPages)}
-                  disabled={currentPage >= totalPages}
+                  onClick={() => goToPage(bounds.end)}
+                  disabled={currentPage >= bounds.end}
                   className="nav-button w-10 h-10 rounded-full disabled:opacity-30 disabled:cursor-not-allowed"
                   title="الصفحة الأخيرة"
                 >

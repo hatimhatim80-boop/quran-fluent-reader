@@ -45,6 +45,38 @@ try {
   assert.equal(await page.getByLabel('القارئ المتزامن').count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS: synchronized ghareeb recitation controls open and preserve reader startup');
+  // Seed two independent reading sessions in the actual persistence format,
+  // then navigate and reload to exercise the bundled reader.
+  await page.evaluate(async()=>{
+    const now=Date.now();
+    const mk=(id,name,type,start,end,current)=>({id,name,type,startPage:start,endPage:end,currentPage:current,createdAt:now,updatedAt:now,lastOpenedAt:now,archived:false,status:'active'});
+    const state={state:{sessions:[mk('audit-a','اختبار نطاق أ','ghareeb-read',10,12,11),mk('audit-b','اختبار نطاق ب','ghareeb',25,26,25)],groups:[],activeSessionId:'audit-a'},version:0};
+    const value=JSON.stringify(state);
+    localStorage.setItem('sessions.v1',value);
+    localStorage.setItem('quran-app-ghareeb-progress',JSON.stringify({currentPage:4,currentWordIndex:-1}));
+    localStorage.removeItem('quran-app-progress-audit-a');
+    localStorage.removeItem('quran-app-progress-audit-b');
+    await new Promise((resolve,reject)=>{
+      const r=indexedDB.open('sessions-persist',1);
+      r.onupgradeneeded=()=>r.result.createObjectStore('keyval');
+      r.onsuccess=()=>{const db=r.result,t=db.transaction('keyval','readwrite');t.objectStore('keyval').put(value,'sessions.v1');t.oncomplete=()=>{db.close();resolve()};t.onerror=reject;};r.onerror=reject;
+    });
+  });
+  await page.goto(base+'/mushaf?sessionId=audit-a&resume=1',{waitUntil:'domcontentloaded'});
+  await page.getByText('اختبار نطاق أ · ص 10–12',{exact:true}).waitFor({timeout:60000});
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('quran-app-progress-audit-a')||'{}').currentPage===11);
+  await page.getByTitle('الصفحة التالية',{exact:true}).click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('quran-app-progress-audit-a')||'{}').currentPage===12);
+  assert.equal(await page.getByTitle('الصفحة التالية',{exact:true}).isDisabled(),true);
+  await page.goto(base+'/mushaf?sessionId=audit-b&resume=1',{waitUntil:'domcontentloaded'});
+  await page.getByText('اختبار نطاق ب · ص 25–26',{exact:true}).waitFor({timeout:60000});
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('quran-app-progress-audit-b')||'{}').currentPage===25);
+  await page.goto(base+'/mushaf',{waitUntil:'domcontentloaded'});
+  await page.getByRole('button',{name:/التلاوة مع إظهار الغريب/}).waitFor({timeout:60000});
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('quran-app-ghareeb-progress')).currentPage),4);
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('quran-app-progress-audit-a')).currentPage),12);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: independent reading sessions, exact start/resume, end bound and free browsing isolation');
   // Exercise a missing JS bundle, as can happen during an interrupted update.
   const recovery = await context.newPage();
   await recovery.route('**/assets/*.js', route=>route.abort());

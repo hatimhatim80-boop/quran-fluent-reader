@@ -338,16 +338,19 @@ export const useSessionsStore = create<SessionsState>()(
       deleteSession: (id) => {
         // Cascade: remove the linked review-session record (settings + progress)
         // so nothing of this session survives, and no other session is touched.
-        const linkedReviewId = String(get().sessions.find(s => s.id === id)?.quizSettings?.reviewSessionId || '');
+        const deleting = get().sessions.find(s=>s.id===id);
+        const linkedReviewId = deleting?.type === 'ghareeb-meaning-quiz' ? '' : String(deleting?.quizSettings?.reviewSessionId || '');
         if (linkedReviewId) {
           void import('./reviewSessionStore').then(({ useReviewSessionStore }) => {
-            useReviewSessionStore.getState().deleteSession(linkedReviewId);
+            const review=useReviewSessionStore.getState().getSession(linkedReviewId);
+            if(review && (!review.settings?.generalSessionId || review.settings.generalSessionId===id))useReviewSessionStore.getState().deleteSession(linkedReviewId);
           }).catch(() => {});
         }
         // Cascade: the repetition-memorization record belongs to this session only.
         void import('./memorizationStore').then(({ useMemorizationStore }) => {
           useMemorizationStore.getState().removeSession(id);
         }).catch((e) => console.error('[sessionsStore] memorization cascade failed', e));
+        try {localStorage.removeItem('quran-app-progress-'+id);} catch {}
         set({
           sessions: get().sessions.filter(s => s.id !== id),
           activeSessionId: get().activeSessionId === id ? null : get().activeSessionId,

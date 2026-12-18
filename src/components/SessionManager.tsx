@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BookOpen, GraduationCap, Plus, Play, Archive, Trash2, RotateCcw, Clock, ChevronDown, ChevronUp, Save, FolderOpen, FolderPlus, ArrowRightLeft, Pencil } from 'lucide-react';
 import { useSessionsStore, Session, SessionSection, SessionGroup } from '@/stores/sessionsStore';
+import { isGhareebSession, parsePageRange, sessionUrl } from '@/utils/ghareebSessionSafety';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -99,9 +100,9 @@ function SessionCard({ session, onContinue }: { session: Session; onContinue: (s
     <div className="page-frame p-3 space-y-1 group">
       <div className="flex items-center gap-3">
         <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-          session.type === 'ghareeb' ? 'bg-primary/10' : 'bg-accent/50'
+          isGhareebSession(session.type) ? 'bg-primary/10' : 'bg-accent/50'
         }`}>
-          {session.type === 'ghareeb' 
+          {isGhareebSession(session.type) 
             ? <BookOpen className="w-4 h-4 text-primary" />
             : <GraduationCap className="w-4 h-4 text-primary" />
           }
@@ -208,27 +209,24 @@ export function SessionManager() {
 
   const handleCreate = () => {
     if (!newName.trim()) return;
-    const start = parseInt(newStartPage) || 1;
-    const end = newEndPage ? parseInt(newEndPage) || undefined : undefined;
-    createSession(newName.trim(), newType, start, end, newGroupId || undefined);
+    if(!useSessionsStore.persist.hasHydrated()){toast.info('انتظر اكتمال تحميل الجلسات');return;}
+    const range = parsePageRange(newStartPage,newEndPage);
+    if(!range){toast.error('حدد صفحات صحيحة من 1 إلى 604، والنهاية لا تسبق البداية.');return;}
+    const id = createSession(newName.trim(), newType, range.start, range.end, newGroupId && newGroupId !== 'none' ? newGroupId : undefined);
     setShowCreate(false);
     setNewName('');
     setNewStartPage('1');
     setNewEndPage('');
     setNewGroupId('');
-    navigate(newType === 'ghareeb' ? '/mushaf' : '/tahfeez');
+    if(newType === 'ghareeb') navigate(sessionUrl({id,type:newType},false));
+    else {localStorage.setItem('quran-app-tahfeez-start-page',String(range.start));navigate('/tahfeez?sessionId='+encodeURIComponent(id));}
   };
 
   const handleContinue = (session: Session) => {
     setActiveSession(session.id);
-    // Save the session's page to localStorage so useQuranData picks it up on load
-    if (session.type === 'ghareeb') {
-      localStorage.setItem('quran-app-ghareeb-start-page', String(session.currentPage));
-      navigate('/mushaf');
-    } else {
-      localStorage.setItem('quran-app-tahfeez-start-page', String(session.currentPage));
-      navigate(`/tahfeez?sessionId=${session.id}&resume=1`);
-    }
+    useSessionsStore.getState().markSessionResumed(session.id);
+    if (!isGhareebSession(session.type) && session.type !== 'tahfeez-memorize') localStorage.setItem('quran-app-tahfeez-start-page', String(session.currentPage));
+    navigate(sessionUrl(session));
   };
 
   const handleAddGroup = () => {
@@ -401,7 +399,7 @@ export function SessionManager() {
       {showArchived && archivedSessions.map(session => (
         <div key={session.id} className="page-frame p-3 flex items-center gap-3 opacity-60 group">
           <div className="w-9 h-9 rounded-xl bg-muted/50 flex items-center justify-center shrink-0">
-            {session.type === 'ghareeb' 
+            {isGhareebSession(session.type) 
               ? <BookOpen className="w-4 h-4 text-muted-foreground" />
               : <GraduationCap className="w-4 h-4 text-muted-foreground" />
             }

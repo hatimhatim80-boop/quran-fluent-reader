@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { GhareebWord } from '@/types/quran';
 import { SRSScopeSelector, SRSScope, scopeToPages } from './SRSScopeSelector';
+import { wordInScope } from '@/utils/ghareebSessionSafety';
 import { useSessionsStore } from '@/stores/sessionsStore';
 import { toast } from 'sonner';
 import {
@@ -137,7 +138,7 @@ export function GhareebMeaningQuizSetup({
   const [sessionName, setSessionName] = useState('');
   const [customDurationOpen, setCustomDurationOpen] = useState(false);
   const [smartMode, setSmartMode] = useState(false);
-  const { addCard, hasCard } = useSRSStore();
+  const { addCards } = useSRSStore();
 
   // Load BOTH source books independently of the user's global preference so the
   // Meaning-Quiz source selector works on its own.
@@ -157,10 +158,11 @@ export function GhareebMeaningQuizSetup({
   );
 
   const fullPool = useMemo(() => {
-    if (!pages || pages.length === 0) return sourceFilteredAll;
+    if (!pages) return sourceFilteredAll;
+    if (!pages.length) return [];
     const set = new Set(pages);
-    return sourceFilteredAll.filter(w => set.has(w.pageNumber));
-  }, [pages, sourceFilteredAll]);
+    return sourceFilteredAll.filter(w => set.has(w.pageNumber)&&wordInScope(scope,w.surahNumber,w.verseNumber));
+  }, [pages, sourceFilteredAll,scope]);
 
   const scopeLabel = useMemo(() => {
     if (scope.type === 'current-page') return `صفحة ${currentPage}`;
@@ -172,8 +174,9 @@ export function GhareebMeaningQuizSetup({
   }, [scope, currentPage]);
 
   const limitedPool = useMemo(() => {
-    if (!config.questionLimit || config.questionLimit <= 0) return fullPool;
-    return fullPool.slice(0, config.questionLimit);
+    const seen=new Set<string>();const unique=fullPool.filter(w=>{if(!w.wordText||!w.meaning)return false;const key=canonicalize(w.wordText)+'__'+canonicalize(w.meaning);if(seen.has(key))return false;seen.add(key);return true;});
+    if (!config.questionLimit || config.questionLimit <= 0) return unique;
+    return unique.slice(0, config.questionLimit);
   }, [fullPool, config.questionLimit]);
 
   const setCfg = <K extends keyof MeaningQuizConfig>(key: K, value: MeaningQuizConfig[K]) =>
@@ -184,7 +187,7 @@ export function GhareebMeaningQuizSetup({
   const handleStart = (saveAsSession: boolean) => {
     if (isStarting) return;
     const tStart = performance.now();
-    if (!fullPool.length) {
+    if (!limitedPool.length) {
       toast.info('لا توجد كلمات غريب من هذا المصدر في النطاق المختار');
       return;
     }
@@ -195,7 +198,7 @@ export function GhareebMeaningQuizSetup({
         let sessionId: string | undefined;
         const tFilter = performance.now();
         if (saveAsSession) {
-          const firstPage = limitedPool[0]?.pageNumber || currentPage;
+          const firstPage = Math.min(...limitedPool.map(w=>w.pageNumber));
           const lastPage = limitedPool.reduce((max, w) => Math.max(max, w.pageNumber), firstPage);
           sessionId = sessionsStore.createSession(
             sessionName.trim() || `التدريب على المعنى (${scopeLabel})`,
@@ -204,7 +207,7 @@ export function GhareebMeaningQuizSetup({
             lastPage,
           );
           sessionsStore.updateSession(sessionId, {
-            quizSettings: { scopeLabel, pages: pages || [], wordCount: limitedPool.length, config },
+            quizSettings: { scopeLabel, pages: pages || [], wordCount: limitedPool.length, poolKeys:limitedPool.map(w=>w.uniqueKey), config },
           });
           sessionsStore.setActiveSession(sessionId);
           toast.success('تم إنشاء الجلسة وحفظها');
@@ -237,31 +240,12 @@ export function GhareebMeaningQuizSetup({
   };
 
   // ── Smart Review handlers ────────────────────────────────────────────────
-  const handleAutoGenerateForSmart = (pgs: number[]) => {
-    const pageSet = new Set(pgs);
-    const words = sourceFilteredAll.filter(w => pageSet.has(w.pageNumber));
-    let added = 0;
-    words.forEach((w) => {
-      const id = `ghareeb_${w.uniqueKey}`;
-      if (!hasCard(id)) {
-        addCard({
-          id,
-          type: 'ghareeb',
-          page: w.pageNumber,
-          contentKey: w.uniqueKey,
-          label: `${w.wordText} — ${w.meaning}`,
-          meta: {
-            wordText: w.wordText,
-            meaning: w.meaning,
-            surahName: w.surahName,
-            surahNumber: w.surahNumber,
-            verseNumber: w.verseNumber,
-          },
-        });
-        added += 1;
-      }
-    });
-    return added;
+  const handleAutoGenerateForSmart=(pgs:number[])=>{
+    const pageSet=new Set(pgs);
+    return addCards(sourceFilteredAll.filter(w=>pageSet.has(w.pageNumber)&&w.wordText&&w.meaning).map(w=>({
+      id:`ghareeb_${w.uniqueKey}`,type:'ghareeb',page:w.pageNumber,contentKey:w.uniqueKey,label:`${w.wordText} — ${w.meaning}`,
+      meta:{wordText:w.wordText,meaning:w.meaning,surahName:w.surahName,surahNumber:w.surahNumber,verseNumber:w.verseNumber}
+    })));
   };
 
   const handleStartSmart = (selectedCards: SRSCard[], sid: string, name: string) => {
@@ -280,12 +264,13 @@ export function GhareebMeaningQuizSetup({
       const sn = Number(c.meta?.surahNumber || 0);
       const vn = Number(c.meta?.verseNumber || 0);
       const wt = canonicalize(String(c.meta?.wordText || ''));
-      const cand = sourceFilteredAll.find(w =>
+      const candidates = sourceFilteredAll.filter(w =>
         w.pageNumber === c.page &&
         (!sn || w.surahNumber === sn) &&
         (!vn || w.verseNumber === vn) &&
         (canonicalize(w.wordText) === wt || canonicalFormsCompatible(w.wordText, String(c.meta?.wordText || '')))
       );
+      const cand=candidates.length===1?candidates[0]:undefined;
       if (cand && !seen.has(cand.uniqueKey)) {
         pool.push(cand); seen.add(cand.uniqueKey);
       }
@@ -294,7 +279,7 @@ export function GhareebMeaningQuizSetup({
       toast.info('تعذر بناء كلمات التدريب من البطاقات المختارة (جرّب مصدر معاني آخر)');
       return;
     }
-    const firstPage = pool[0].pageNumber;
+    const firstPage = Math.min(...pool.map(w=>w.pageNumber));
     const lastPage = pool.reduce((m, w) => Math.max(m, w.pageNumber), firstPage);
     const generalId = sessionsStore.createSession(
       name || `المعنى — مراجعة ذكية`,
@@ -307,9 +292,10 @@ export function GhareebMeaningQuizSetup({
         scopeLabel: 'مراجعة ذكية',
         pages: Array.from(new Set(pool.map(w => w.pageNumber))),
         wordCount: pool.length,
+        poolKeys:pool.map(w=>w.uniqueKey),
         config,
         smartReview: true,
-        reviewSessionId: sid,
+        ...(sid ? {selectionReviewId:sid} : {}),
       },
     });
     sessionsStore.setActiveSession(generalId);
@@ -349,6 +335,7 @@ export function GhareebMeaningQuizSetup({
             cardTypeFilter="ghareeb"
             onAutoGenerateCards={handleAutoGenerateForSmart}
             allowInlineResume={false}
+            selectionOnly
           />
         </div>
       </div>

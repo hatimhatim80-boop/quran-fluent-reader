@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { BookOpen, Map, ArrowLeft, Settings } from 'lucide-react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { pageScope } from '@/utils/ghareebSessionSafety';
 import { SURAH_INFO, SURAH_NAMES } from '@/utils/quranPageIndex';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
@@ -31,27 +32,7 @@ const HIZB_LIST = Array.from({ length: 60 }, (_, i) => ({ number: i + 1, name: `
 
 /** حساب أول صفحة في النطاق المحدد */
 function calcFirstPage(rangeType: string, from: number, to: number, pageFrom: number): number {
-  if (rangeType === 'page-range') return Math.min(from, to);
-  if (rangeType === 'surah') {
-    const f = Math.min(from, to);
-    return SURAH_INFO[f]?.[0] || 1;
-  }
-  if (rangeType === 'juz') {
-    const f = Math.min(from, to);
-    return JUZ_DATA[Math.max(0, f - 1)]?.page || 1;
-  }
-  if (rangeType === 'hizb') {
-    const f = Math.min(from, to);
-    const juzIdx = Math.floor((f - 1) / 2);
-    const isSecond = (f - 1) % 2 === 1;
-    const juz = JUZ_DATA[juzIdx];
-    if (!juz) return 1;
-    if (isSecond) {
-      return Math.floor((juz.page + (JUZ_DATA[juzIdx + 1]?.page || 605)) / 2);
-    }
-    return juz.page;
-  }
-  return pageFrom;
+  return pageScope(rangeType,from,to)?.[0] || pageFrom;
 }
 
 const STORAGE_KEY_CHOICE = 'ghareeb_entry_choice';
@@ -63,9 +44,10 @@ type RangeTabType = 'surah' | 'pages' | 'juz' | 'hizb' | 'quarter';
 interface GhareebEntryDialogProps {
   open: boolean;
   onClose: () => void;
+  onApply?: (page?:number) => void;
 }
 
-export function GhareebEntryDialog({ open, onClose }: GhareebEntryDialogProps) {
+export function GhareebEntryDialog({ open, onClose, onApply }: GhareebEntryDialogProps) {
   const navigate = useNavigate();
   const setAutoplay = useSettingsStore((s) => s.setAutoplay);
   const [remember, setRemember] = useState(false);
@@ -85,8 +67,11 @@ export function GhareebEntryDialog({ open, onClose }: GhareebEntryDialogProps) {
       localStorage.setItem(STORAGE_KEY_CHOICE, 'direct');
       localStorage.setItem(STORAGE_KEY_REMEMBER, 'true');
     }
+    setAutoplay({ghareebRangeType:'all'});
+    localStorage.removeItem('quran-app-ghareeb-pending-range');
+    localStorage.removeItem('quran-app-ghareeb-start-page');
     onClose();
-    navigate('/mushaf');
+    if(onApply)onApply();else navigate('/mushaf');
   };
 
   const handleRangeChoice = () => {
@@ -137,10 +122,8 @@ export function GhareebEntryDialog({ open, onClose }: GhareebEntryDialogProps) {
 
     // 3. احسب أول صفحة في النطاق وخزّنها لـ useQuranData يبدأ منها
     const firstPage = calcFirstPage(rangeTypeVal, from, to, pageFrom);
-    localStorage.setItem('quran-app-ghareeb-start-page', String(firstPage));
-
-    onClose();
-    navigate('/mushaf');
+    if(onApply){localStorage.removeItem('quran-app-ghareeb-pending-range');localStorage.removeItem('quran-app-ghareeb-start-page');onClose();onApply(firstPage);}
+    else {localStorage.setItem('quran-app-ghareeb-start-page', String(firstPage));onClose();navigate('/mushaf');}
   };
 
 
@@ -267,7 +250,7 @@ export function GhareebEntryDialog({ open, onClose }: GhareebEntryDialogProps) {
                 <div className="space-y-3">
                   <div className="space-y-1">
                     <Label className="font-arabic text-xs text-muted-foreground">من سورة</Label>
-                    <Select value={String(surahFrom)} onValueChange={(v) => setSurahFrom(Number(v))}>
+                    <Select value={String(surahFrom)} onValueChange={(v) => {const n=Number(v);setSurahFrom(n);setSurahTo(t=>Math.max(t,n));}}>
                       <SelectTrigger className="font-arabic"><SelectValue /></SelectTrigger>
                       <SelectContent className="max-h-60">
                         {SURAHS.map((s) => (
@@ -297,7 +280,7 @@ export function GhareebEntryDialog({ open, onClose }: GhareebEntryDialogProps) {
                     <Label className="font-arabic text-xs text-muted-foreground">من صفحة</Label>
                     <input
                       type="number" min={1} max={604} value={pageFrom}
-                      onChange={(e) => setPageFrom(Math.min(604, Math.max(1, Number(e.target.value))))}
+                      onChange={(e) => {const n=Math.min(604,Math.max(1,Math.trunc(Number(e.target.value)||1)));setPageFrom(n);setPageTo(t=>Math.max(t,n));}}
                       className="w-full h-10 rounded-md border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       dir="ltr"
                     />

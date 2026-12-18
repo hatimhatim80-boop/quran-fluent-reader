@@ -39,9 +39,10 @@ function emitDebug(patch: Partial<AutoPlayDebugState>) {
 
 interface UseAutoPlayProps {
   words: GhareebWord[];
+  wordsReady?: boolean;
   currentWordIndex: number;
   setCurrentWordIndex: (index: number) => void;
-  onPageEnd?: () => void;
+  onPageEnd?: () => void | boolean;
   onPageStart?: () => void;
   /** Called when the last word finishes — before deciding to advance page.
    *  If provided, the hook will NOT auto-advance; caller must call goNext() manually. */
@@ -54,6 +55,7 @@ interface UseAutoPlayProps {
 
 export function useAutoPlay({
   words,
+  wordsReady = false,
   currentWordIndex,
   setCurrentWordIndex,
   onPageEnd,
@@ -139,7 +141,7 @@ export function useAutoPlay({
       pageTransitioningRef.current = true;
       clearTimer();
       const fn = onPageEndRef.current;
-      if (fn) fn();
+      if (!fn || fn() === false) { wasAutoPlayingRef.current = false; pageTransitioningRef.current = false; isPlayingRef.current = false; setIsPlaying(false); clearTimer(); }
       return;
     }
 
@@ -202,7 +204,7 @@ export function useAutoPlay({
               if (!isPlayingRef.current) { pageTransitioningRef.current = false; return; }
               const fn = onPageEndRef.current;
               console.log('[autoplay][advance] goNextPage() called, fn:', !!fn);
-              if (fn) fn();
+              if (!fn || fn() === false) { wasAutoPlayingRef.current = false; pageTransitioningRef.current = false; isPlayingRef.current = false; setIsPlaying(false); clearTimer(); }
             }, advanceDelay);
           }, lastWordDuration);
         }
@@ -237,7 +239,7 @@ export function useAutoPlay({
       console.log('[autoplay][play] No words, calling onPageEnd fallback');
       wasAutoPlayingRef.current = true;
       const fn = onPageEndRef.current;
-      if (fn) fn();
+      if (!fn || fn() === false) { wasAutoPlayingRef.current = false; pageTransitioningRef.current = false; isPlayingRef.current = false; setIsPlaying(false); clearTimer(); }
       return;
     }
     clearTimer();
@@ -255,6 +257,7 @@ export function useAutoPlay({
     setIsPlaying(false);
     isPlayingRef.current = false;
     wasAutoPlayingRef.current = false;
+    pageTransitioningRef.current = false;
     clearTimer();
   }, [clearTimer]);
 
@@ -312,6 +315,10 @@ export function useAutoPlay({
     // Empty words = page is still loading. Clear timers and wait for next update.
     if (words.length === 0) {
       clearTimer();
+      if(wordsReady && portal==='غريب') {
+        const t=setTimeout(()=>{if(!isPlayingRef.current&&!wasAutoPlayingRef.current)return;const fn=onPageEndRef.current;if(!fn||fn()===false){wasAutoPlayingRef.current=false;pageTransitioningRef.current=false;isPlayingRef.current=false;setIsPlaying(false);}},100);
+        return ()=>clearTimeout(t);
+      }
       console.log('[autoplay][words] empty — waiting for page load…');
       return;
     }
@@ -338,7 +345,7 @@ export function useAutoPlay({
       if (wordsRef.current.length === 0) {
         console.log('[autoplay][words] still empty after settle, calling goNextPage fallback');
         const fn = onPageEndRef.current;
-        if (fn) fn();
+        if (!fn || fn() === false) { wasAutoPlayingRef.current = false; pageTransitioningRef.current = false; isPlayingRef.current = false; setIsPlaying(false); clearTimer(); }
         return;
       }
       wasAutoPlayingRef.current = false;
@@ -359,7 +366,7 @@ export function useAutoPlay({
     return () => clearTimeout(t);
   // Only run when `words` reference changes (page transition).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [words]);
+  }, [words,wordsReady]);
 
   // Cleanup on unmount
   useEffect(() => { return () => clearTimer(); }, [clearTimer]);

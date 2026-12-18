@@ -3,6 +3,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { pageScope } from '@/utils/ghareebSessionSafety';
 import { SURAH_INFO, SURAH_NAMES } from '@/utils/quranPageIndex';
 import { Book, Layers, Hash, FileText, Search, CheckCircle2, ArrowLeftRight } from 'lucide-react';
 import { JuzQuartersAccordion } from './JuzQuartersAccordion';
@@ -58,51 +59,9 @@ interface SRSScopeSelectorProps {
 }
 
 export function scopeToPages(scope: SRSScope): number[] | null {
-  const { type, from, to } = scope;
-  if (type === 'all-due' || type === 'flagged') return null;
-  if (!Number.isInteger(from) || !Number.isInteger(to)) return [];
-  if (type === 'current-page') return from >= 1 && from <= 604 ? [from] : [];
-  if (type === 'page-range') {
-    const f = Math.max(1, Math.min(from, to));
-    const t = Math.min(604, Math.max(from, to));
-    const pages: number[] = [];
-    for (let p = f; p <= t; p++) pages.push(p);
-    return pages;
-  }
-  if (type === 'surah') {
-    const f = Math.min(from, to);
-    const t = Math.max(from, to);
-    const startInfo = SURAH_INFO[f];
-    if (!startInfo || t > 114 || f < 1) return [];
-    const startPage = startInfo[0];
-    const nextSurah = SURAHS.find(s => s.number === t + 1);
-    // Several short surahs begin on the same page; never produce an empty range.
-    const endPage = nextSurah ? Math.max(startPage, nextSurah.startPage - 1) : 604;
-    const pages: number[] = [];
-    for (let p = startPage; p <= endPage; p++) pages.push(p);
-    return pages;
-  }
-  if (type === 'juz') {
-    const f = Math.max(1, Math.min(from, to));
-    const t = Math.min(30, Math.max(from, to));
-    const startPage = JUZ_DATA[f - 1]?.page || 1;
-    const endPage = t < 30 ? (JUZ_DATA[t]?.page || 605) - 1 : 604;
-    const pages: number[] = [];
-    for (let p = startPage; p <= endPage; p++) pages.push(p);
-    return pages;
-  }
-  if (type === 'hizb') {
-    const f = Math.max(1, Math.min(from, to));
-    const t = Math.min(60, Math.max(from, to));
-    const fromHizb = HIZB_DATA[f - 1];
-    if (!fromHizb || t < f) return [];
-    const startPage = fromHizb.page;
-    const endPage = t < 60 ? (HIZB_DATA[t]?.page || 605) - 1 : 604;
-    const pages: number[] = [];
-    for (let p = startPage; p <= Math.min(endPage, 604); p++) pages.push(p);
-    return pages;
-  }
-  return null;
+  if(scope.type==='all-due'||scope.type==='flagged')return null;
+  if(scope.type==='current-page')return pageScope('page-range',scope.from,scope.from);
+  return pageScope(scope.type,scope.from,scope.to);
 }
 
 // Scope description for display

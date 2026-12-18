@@ -3,6 +3,7 @@ import { captureTahfeezSettings, applyTahfeezSettings } from '@/utils/tahfeezSes
 import { useSRSStore, SRSCard } from '@/stores/srsStore';
 import { useReviewSessionStore, SessionType, SessionOrder, ArchiveFilter, ReviewSessionMeta } from '@/stores/reviewSessionStore';
 import { useSessionsStore } from '@/stores/sessionsStore';
+import { wordInScope } from '@/utils/ghareebSessionSafety';
 import { SRSScopeSelector, SRSScope, scopeToPages } from './SRSScopeSelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,6 +28,8 @@ interface ReviewSessionSetupProps {
   resumeSessionId?: string | null;
   allowInlineResume?: boolean;
   autoResume?: boolean;
+  /** Select cards for a meaning quiz without creating a second review-session record. */
+  selectionOnly?: boolean;
   sourceReady?: boolean;
   isCardUsable?: (card: SRSCard) => boolean;
   getMissingCardCount?: (pages: number[]) => number;
@@ -68,6 +71,7 @@ export function ReviewSessionSetup({
   resumeSessionId,
   allowInlineResume = true,
   autoResume = true,
+  selectionOnly = false,
   sourceReady = true,
   isCardUsable,
   getMissingCardCount,
@@ -167,13 +171,13 @@ export function ReviewSessionSetup({
         to: saved.scopeTo ?? saved.scopeFrom ?? currentPage,
       });
     }
-    applyTahfeezSettings((saved.extra?.tahfeezSettings as never) || null);
+    if(portal==='tahfeez')applyTahfeezSettings((saved.extra?.tahfeezSettings as never) || null);
   }, [ready, hostGeneralSession, linkedReviewSession, currentPage]);
 
   const filterConfig = useMemo(() => ({
     sessionType, pageNumbers: scopePages, cardTypes: typeFilters, archiveFilter,
-    flaggedOnly: scope.type === 'flagged', isUsable: isCardUsable,
-  }), [sessionType, scopePages, typeFilters, archiveFilter, scope.type, isCardUsable]);
+    flaggedOnly: scope.type === 'flagged', isUsable: (card:SRSCard) => (!isCardUsable||isCardUsable(card)) && (portal!=='ghareeb'||wordInScope(scope,Number(card.meta?.surahNumber),Number(card.meta?.verseNumber))),
+  }), [sessionType, scopePages, typeFilters, archiveFilter, scope, isCardUsable,portal]);
   const cardPool = useMemo(() => ready ? selectReviewCards(cards, filterConfig) : [], [cards, filterConfig, ready]);
   const availableCount = cardPool.length;
   const canGenerate = ready && !!onAutoGenerateCards && !!scopePages?.length &&
@@ -214,6 +218,7 @@ export function ReviewSessionSetup({
     const selected = pool.slice(0, effectiveMaxCount);
     const name = sessionName.trim() || `${portal === 'ghareeb' ? 'غريب' : 'تحفيظ'} — ${new Date().toLocaleDateString('ar-SA')}`;
 
+    if(selectionOnly){onStartSession(selected,'',name);return;}
     const firstPage = selected[0]?.page ?? currentPage;
     const startPage = selected.reduce((min, c) => Math.min(min, c.page), firstPage);
     const lastPage = selected.reduce((max, c) => Math.max(max, c.page), firstPage);
@@ -257,7 +262,7 @@ export function ReviewSessionSetup({
         scopeTo: (scope as any).to,
         sessionSize,
         reviewLevel: portal === 'tahfeez' ? (typeFilters?.includes('tahfeez-word') ? 'word' : 'ayah') : undefined,
-        extra: { tahfeezSettings: captureTahfeezSettings(), signature },
+        extra: { tahfeezSettings: portal==='tahfeez'?captureTahfeezSettings():undefined, signature },
       });
       const genId = hostGeneralSession?.id ?? existing.settings?.generalSessionId;
       if (genId && sessionsStore.getSession(genId)) {
@@ -304,7 +309,7 @@ export function ReviewSessionSetup({
         scopeTo: (scope as any).to,
         sessionSize,
         reviewLevel: portal === 'tahfeez' ? (typeFilters?.includes('tahfeez-word') ? 'word' : 'ayah') : undefined,
-        extra: { tahfeezSettings: captureTahfeezSettings(), signature },
+        extra: { tahfeezSettings: portal==='tahfeez'?captureTahfeezSettings():undefined, signature },
       },
     });
     if (generalSessionId) {
@@ -327,7 +332,7 @@ export function ReviewSessionSetup({
       startingRef.current = false;
       setStarting(false);
     }
-  }, [canStart, filterConfig, shouldGenerate, missingCount, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession]);
+  }, [selectionOnly, canStart, filterConfig, shouldGenerate, missingCount, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession]);
 
 
   const handleResume = useCallback((session: ReviewSessionMeta) => {
@@ -338,7 +343,7 @@ export function ReviewSessionSetup({
     if (st.order) setOrder(st.order);
     if (st.archiveFilter) setArchiveFilter(st.archiveFilter);
     if (st.sessionSize) setSessionSize(st.sessionSize);
-    applyTahfeezSettings((st.extra?.tahfeezSettings as never) || null);
+    if(portal==='tahfeez')applyTahfeezSettings((st.extra?.tahfeezSettings as never) || null);
 
     const state = useSRSStore.getState();
     const byId = new Map(state.cards.map(card => [card.id, card]));

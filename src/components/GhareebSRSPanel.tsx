@@ -34,7 +34,7 @@ export function GhareebSRSPanel({
   onNavigateToPage,
   renderPageWithHighlight,
 }: GhareebSRSPanelProps) {
-  const { addCard, hasCard, cards, exportData, importData, clearAll } = useSRSStore();
+  const { addCards, cards, exportData, importData, clearAll } = useSRSStore();
   const sessionsStore = useSessionsStore();
   const [sessionMode, setSessionMode] = useState<'setup' | 'review' | 'meaning-quiz' | 'meaning-setup' | 'meaning-smart-setup'>('setup');
   const [sessionCards, setSessionCards] = useState<SRSCard[]>([]);
@@ -53,30 +53,10 @@ export function GhareebSRSPanel({
     [meaningScope, currentPage],
   );
 
-  const addWordsAsCards = useCallback((words: GhareebWord[]) => {
-    let added = 0;
-    words.forEach((w) => {
-      const id = `ghareeb_${w.uniqueKey}`;
-      if (!hasCard(id)) {
-        addCard({
-          id,
-          type: 'ghareeb',
-          page: w.pageNumber,
-          contentKey: w.uniqueKey,
-          label: `${w.wordText} — ${w.meaning}`,
-          meta: {
-            wordText: w.wordText,
-            meaning: w.meaning,
-            surahName: w.surahName,
-            surahNumber: w.surahNumber,
-            verseNumber: w.verseNumber,
-          },
-        });
-        added += 1;
-      }
-    });
-    return added;
-  }, [addCard, hasCard]);
+  const addWordsAsCards = useCallback((words: GhareebWord[]) => addCards(words.filter(w=>w.uniqueKey&&w.meaning&&w.wordText).map(w=>({
+    id:`ghareeb_${w.uniqueKey}`,type:'ghareeb' as const,page:w.pageNumber,contentKey:w.uniqueKey,label:`${w.wordText} — ${w.meaning}`,
+    meta:{wordText:w.wordText,meaning:w.meaning,surahName:w.surahName,surahNumber:w.surahNumber,verseNumber:w.verseNumber}
+  }))),[addCards]);
 
   const addPageWords = useCallback(() => {
     const added = addWordsAsCards(pageWords);
@@ -98,13 +78,13 @@ export function GhareebSRSPanel({
   }, []);
 
   const resolveHighlightKey = useCallback((card: SRSCard) => {
-    if (allWords.some((word) => word.uniqueKey === card.contentKey)) return card.contentKey;
+    if (allWords.some(word=>word.uniqueKey===card.contentKey && word.pageNumber===card.page && (!card.meta?.verseNumber||word.verseNumber===Number(card.meta.verseNumber)))) return card.contentKey;
 
     const surahNumber = Number(card.meta?.surahNumber || 0);
     const verseNumber = Number(card.meta?.verseNumber || 0);
     const cardWord = canonicalize(String(card.meta?.wordText || ''));
     const cardWordAlifless = cardWord.replace(/ا/g, '');
-    const candidate = allWords.find((word) => {
+    const candidates = allWords.filter((word) => {
       if (word.pageNumber !== card.page) return false;
       if (surahNumber && word.surahNumber !== surahNumber) return false;
       if (verseNumber && word.verseNumber !== verseNumber) return false;
@@ -112,14 +92,14 @@ export function GhareebSRSPanel({
       if (wordText === cardWord) return true;
       if (wordText.replace(/ا/g, '').length >= 3 && wordText.replace(/ا/g, '') === cardWordAlifless) return true;
       if (canonicalFormsCompatible(word.wordText, String(card.meta?.wordText || ''))) return true;
-      return wordText.includes(cardWord) || cardWord.includes(wordText);
+      return false;
     });
 
-    return candidate?.uniqueKey ?? card.contentKey;
+    return candidates.length === 1 ? candidates[0].uniqueKey : null;
   }, [allWords]);
 
   const handleExport = useCallback(() => {
-    const json = exportData();
+    const json = exportData('ghareeb');
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -137,9 +117,7 @@ export function GhareebSRSPanel({
     input.onchange = async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
-      const text = await file.text();
-      if (importData(text)) toast.success('تم الاستيراد بنجاح');
-      else toast.error('فشل الاستيراد');
+      try {const text=await file.text(); if(importData(text,'ghareeb'))toast.success('تم استيراد بطاقات الغريب');else toast.error('ملف بطاقات الغريب غير صالح');}catch{toast.error('تعذر قراءة الملف');}
     };
     input.click();
   }, [importData]);
@@ -375,6 +353,7 @@ export function GhareebSRSPanel({
           cardTypeFilter="ghareeb"
           onAutoGenerateCards={handleAutoGenerate}
           allowInlineResume={false}
+          selectionOnly
         />
       </div>
     );
@@ -420,7 +399,7 @@ export function GhareebSRSPanel({
             </Button>
             {totalCards > 0 && (
               <Button variant="outline" size="sm" className="gap-1 font-arabic text-xs text-destructive" onClick={() => {
-                if (confirm('هل تريد حذف جميع البطاقات؟')) { clearAll(); toast.success('تم الحذف'); }
+                if (confirm('هل تريد حذف جميع بطاقات الغريب وسجلات مراجعتها فقط؟ لن تتأثر بطاقات التحفيظ.')) { clearAll('ghareeb'); toast.success('تم حذف بطاقات الغريب فقط'); }
               }}>
                 <Trash2 className="w-3 h-3" />
               </Button>
@@ -446,15 +425,15 @@ function GhareebReviewCardContent({
   answerRevealed: boolean;
   answerDisplayMode: string;
   highlightStyle: 'color' | 'bg' | 'border';
-  activeContentKey: string;
+  activeContentKey: string | null;
   renderPageWithHighlight: (page: number, wordKey: string | null, style: 'color' | 'bg' | 'border') => React.ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Unified auto-scroll: only when word/meaning hidden behind bottom bar
   const doScrollCheck = useCallback(() => {
-    if (!rootRef.current) return;
-    const wordEl = rootRef.current.querySelector<HTMLElement>(`[data-ghareeb-key="${activeContentKey}"]`);
+    if (!rootRef.current || !activeContentKey) return;
+    const wordEl = rootRef.current.querySelector<HTMLElement>(`[data-ghareeb-key="${CSS.escape(activeContentKey)}"]`);
     const meaningEl = rootRef.current.querySelector<HTMLElement>(
       '[data-ghareeb-tooltip="true"], .ghareeb-inline-answer, .ghareeb-popover'
     );
@@ -489,8 +468,9 @@ function GhareebReviewCardContent({
   return (
     <div ref={rootRef} className="p-2 pb-32 relative" data-ghareeb-review-root="true">
       {renderPageWithHighlight(card.page, activeContentKey, highlightStyle)}
+      {!activeContentKey && <p className="p-2 font-arabic text-sm text-muted-foreground" role="status">لم يتم التحقق من موضع هذه البطاقة في المصدر الحالي. راجع الكلمة المحفوظة دون تظليل غير مؤكد.</p>}
       {/* Tooltip answer anchored near the word */}
-      {answerRevealed && answerDisplayMode === 'tooltip' && (
+      {answerRevealed && answerDisplayMode === 'tooltip' && activeContentKey && (
         <AnchoredGhareebTooltip
           visible
           contentKey={activeContentKey}
@@ -502,7 +482,7 @@ function GhareebReviewCardContent({
         />
       )}
       {/* Inline answer */}
-      {answerRevealed && answerDisplayMode === 'inline' && (
+      {answerRevealed && (answerDisplayMode === 'inline' || !activeContentKey) && (
         <InlineGhareebAnswer card={card} />
       )}
     </div>
