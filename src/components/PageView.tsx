@@ -462,7 +462,7 @@ export function PageView({
               lineElements.push(
                 <GhareebWordPopover
                   key={`${lineIdx}-phrase-${i}`}
-                  word={info.word}
+                  word={{ ...info.word, wordText: info.phraseTokens.filter(t => !t.isSpace && !t.isVerseNumber).map(t => t.token).join(' ') || info.word.wordText }}
                   index={sequentialIndex}
                   isHighlighted={isHighlighted}
                   forceOpen={meaningEnabled && isPlaying && isHighlighted && info.phraseStart}
@@ -503,7 +503,7 @@ export function PageView({
               lineElements.push(
                 <GhareebWordPopover
                   key={`${lineIdx}-${i}`}
-                  word={info.word}
+                  word={{ ...info.word, wordText: info.phraseTokens.filter(t => !t.isSpace && !t.isVerseNumber).map(t => t.token).join(' ') || info.word.wordText }}
                   index={sequentialIndex}
                   isHighlighted={isHighlighted}
                   forceOpen={meaningEnabled && isPlaying && isHighlighted}
