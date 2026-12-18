@@ -145,3 +145,22 @@ describe('final recording boundary and cross-line Quranic phrases',()=>{
     expect(match(['بِأَيَّامِ ٤','ٱللَّهِ ٥'])).toEqual([]);
   });
 });
+
+import { automaticWordRenditions, findReplaySpanAtPoint, normalizeAutoRepeatCount } from './ghareebTimedMeaning';
+describe('automatic word repetition',()=>{
+  it('counts the first audible rendition and preserves automatic memorize mode when unspecified',()=>{
+    expect(automaticWordRenditions(undefined,'listen')).toBe(1);
+    expect(automaticWordRenditions(0,'memorize')).toBe(2);
+    expect(automaticWordRenditions(1,'memorize')).toBe(1);
+    expect(automaticWordRenditions(3,'listen')).toBe(3);
+    expect(automaticWordRenditions(20,'listen')).toBe(20);
+    expect(automaticWordRenditions(5,'listen',true)).toBe(1);
+    for(const invalid of [-1,21,1.5,'3',NaN,null])expect(normalizeAutoRepeatCount(invalid)).toBe(0);
+  });
+  it('repeats only the consecutive phrase belonging to the current boundary',()=>{
+    const windows=[{index:0,startMs:0,endMs:200},{index:0,startMs:200,endMs:400},{index:1,startMs:400,endMs:600},{index:0,startMs:600,endMs:800}];
+    expect(findReplaySpanAtPoint(windows,{index:0,endMs:400})).toEqual({index:0,startMs:0,endMs:400});
+    expect(findReplaySpanAtPoint(windows,{index:0,endMs:800})).toEqual({index:0,startMs:600,endMs:800});
+    expect(findReplaySpanAtPoint(windows,{index:1,endMs:400})).toBeNull();
+  });
+});

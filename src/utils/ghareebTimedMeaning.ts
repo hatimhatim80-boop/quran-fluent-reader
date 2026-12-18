@@ -158,3 +158,23 @@ export function advanceTimedMeaningPause(points:readonly MeaningPausePoint[],cur
   }
   return advanceMeaningPause(points,cursor,timeMs,enabled?1:0);
 }
+
+/** Zero retains the selected study mode's existing behavior; one disables
+ * repetition, and 2–20 specifies the total number of audible renditions. */
+export function normalizeAutoRepeatCount(value:unknown):number {
+  return typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=20?value:0;
+}
+export function automaticWordRenditions(value:unknown,mode:GhareebStudyMode,manualTarget=false):number {
+  if(manualTarget)return 1;
+  const n=normalizeAutoRepeatCount(value);
+  return n===0?(mode==='memorize'?2:1):n;
+}
+/** Match the exact pause point rather than the first occurrence of an index. */
+export function findReplaySpanAtPoint(windows:readonly MeaningWindow[],point:MeaningPausePoint):MeaningWindow|null {
+  let end=windows.length-1;
+  while(end>=0&&(windows[end].index!==point.index||windows[end].endMs!==point.endMs))end--;
+  if(end<0)return null;
+  let start=end;
+  while(start>0&&windows[start-1].index===point.index)start--;
+  return {index:point.index,startMs:windows[start].startMs,endMs:point.endMs};
+}

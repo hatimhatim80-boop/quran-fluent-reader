@@ -241,7 +241,7 @@ export function QuranReader() {
   };
   const timed = useGhareebTimedRecitation({
     enabled: timedReady, page: pageData, words: renderedWords,
-    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate, meaningPauseSeconds:timedPrefs.meaningPauseSeconds, smartPause:timedPrefs.smartPause,studyMode:timedPrefs.studyMode,meaningOffsetMs:timedPrefs.meaningOffsetMs,
+    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate, meaningPauseSeconds:timedPrefs.meaningPauseSeconds, autoWordRepeatCount:timedPrefs.autoWordRepeatCount, smartPause:timedPrefs.smartPause,studyMode:timedPrefs.studyMode,meaningOffsetMs:timedPrefs.meaningOffsetMs,
     needsReview:index=>masteryByKey.get(renderedWords[index]?.uniqueKey)!=='mastered',
     onCheckpoint:saveCheckpoint,checkpointScope:checkpointKey,
     onMeaning: index => { if (index >= 0) setCurrentWordIndex(index); },

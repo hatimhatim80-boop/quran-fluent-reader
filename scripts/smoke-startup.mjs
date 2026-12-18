@@ -237,6 +237,37 @@ try {
   console.log('PASS: stop cancels remaining repetitions');
   const savedCheckpoint=await timedPage.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-checkpoint-free')||'null'));
   assert.equal(savedCheckpoint.page,2);assert.equal(savedCheckpoint.reciterId,'timed-husary');
+  // The normal play button should repeat the current word without any replay click.
+  const automaticCount=timedPage.getByLabel('عدد مرات التكرار التلقائي للكلمة');
+  assert.equal(await automaticCount.inputValue(),'0');
+  await automaticCount.selectOption('3');
+  await timedPage.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
+  const autoBefore=await timedPage.evaluate(()=>window.__timedPlayCount);
+  await timedPage.getByRole('button',{name:'التلاوة من بداية الصفحة',exact:true}).click();
+  await holding.waitFor({timeout:30000});
+  const autoPlayed=await timedPage.evaluate(n=>({starts:window.__timedStarts.slice(n),checkpoint:JSON.parse(localStorage.getItem('ghareeb-timed-checkpoint-free'))}),autoBefore);
+  const repeats=autoPlayed.starts.slice(-2);
+  assert.equal(repeats.length,2);
+  assert.equal(repeats[0].src,repeats[1].src);
+  for(const r of repeats)assert.ok(Math.abs(r.time-autoPlayed.checkpoint.startMs/1000)<0.18);
+  const srcStarts=autoPlayed.starts.filter(r=>r.src===repeats[0].src);
+  assert.equal(srcStarts.length,3,'normal first rendition plus two automatic repeats');
+  await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
+  await timedPage.getByLabel('مدة التوقف عند المعنى').selectOption('0');
+  await timedPage.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
+  await timedPage.getByRole('button',{name:'التلاوة من بداية الصفحة',exact:true}).click();
+  await timedPage.locator('[data-repeat-progress="word"][data-repeat-current="3"][data-repeat-total="3"]').waitFor({timeout:30000});
+  await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
+  const automaticStop=await timedPage.evaluate(()=>window.__timedPlayCount);
+  await timedPage.waitForTimeout(1200);
+  assert.equal(await timedPage.evaluate(()=>window.__timedPlayCount),automaticStop);
+  assert.equal(await timedPage.locator('[data-repeat-progress]').count(),0);
+  await timedPage.getByLabel('مدة التوقف عند المعنى').selectOption('3');
+  await timedPage.reload({waitUntil:'domcontentloaded'});
+  await automaticCount.waitFor({timeout:60000});
+  assert.equal(await automaticCount.inputValue(),'3');
+  await automaticCount.selectOption('0');
+  console.log('PASS: automatic word repetition, independent of meaning pause, finite count, safe stop and persistence');
   // Enable automatic focus and verify that not even a restore button remains.
   await timedPage.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
   await timedPage.getByLabel('إخفاء الأزرار تلقائيًا عند القراءة').check();

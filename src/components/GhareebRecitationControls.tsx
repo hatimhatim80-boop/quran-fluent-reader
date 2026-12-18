@@ -1,17 +1,17 @@
-import { Headphones, Pause, Play, Square, Timer } from 'lucide-react';
+import { Headphones, Pause, Play, Square, Timer, Repeat2 } from 'lucide-react';
 import { TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 import type { TimedStatus } from '@/hooks/useGhareebTimedRecitation';
-import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds, normalizeStudyMode, normalizeMeaningOffset, normalizeRepeatCount, type GhareebStudyMode } from '@/utils/ghareebTimedMeaning';
+import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds, normalizeStudyMode, normalizeMeaningOffset, normalizeRepeatCount, normalizeAutoRepeatCount, REPEAT_COUNTS, type GhareebStudyMode } from '@/utils/ghareebTimedMeaning';
 import type { AyahRef } from '@/utils/pageAyahRefs';
 
-export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number; focusOnPlay:boolean; smartPause:boolean; studyMode:GhareebStudyMode; meaningOffsetMs:number; masteryColors:boolean; seenColors:boolean; keepAwake:boolean; continuePages:boolean; wordRepeatCount:number; ayahRepeatCount:number };
+export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number; focusOnPlay:boolean; smartPause:boolean; studyMode:GhareebStudyMode; meaningOffsetMs:number; masteryColors:boolean; seenColors:boolean; keepAwake:boolean; continuePages:boolean; wordRepeatCount:number; ayahRepeatCount:number; autoWordRepeatCount?:number };
 const RATES = [0.75, 1, 1.25];
 export function readTimedPreferences(raw: unknown, session=false): TimedPreferences {
   const obj = raw && typeof raw === 'object' ? raw as Partial<TimedPreferences> : {};
   return {enabled: obj.enabled !== false,
     reciterId: TIMED_GHAREEB_RECITERS.some(r => r.id === obj.reciterId) ? obj.reciterId! : 'timed-husary',
     rate: RATES.includes(obj.rate ?? 1) ? obj.rate ?? 1 : 1,
-    meaningPauseSeconds:obj.meaningPauseSeconds===undefined?3:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds),focusOnPlay:obj.focusOnPlay!==false,smartPause:obj.smartPause===undefined?obj.meaningPauseSeconds!==0:obj.smartPause===true,studyMode:normalizeStudyMode(obj.studyMode),meaningOffsetMs:normalizeMeaningOffset(obj.meaningOffsetMs),masteryColors:obj.masteryColors===true,seenColors:obj.seenColors!==false,keepAwake:obj.keepAwake!==false,continuePages:typeof obj.continuePages==='boolean'?obj.continuePages:session,wordRepeatCount:normalizeRepeatCount(obj.wordRepeatCount),ayahRepeatCount:normalizeRepeatCount(obj.ayahRepeatCount)};
+    meaningPauseSeconds:obj.meaningPauseSeconds===undefined?3:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds),focusOnPlay:obj.focusOnPlay!==false,smartPause:obj.smartPause===undefined?obj.meaningPauseSeconds!==0:obj.smartPause===true,studyMode:normalizeStudyMode(obj.studyMode),meaningOffsetMs:normalizeMeaningOffset(obj.meaningOffsetMs),masteryColors:obj.masteryColors===true,seenColors:obj.seenColors!==false,keepAwake:obj.keepAwake!==false,continuePages:typeof obj.continuePages==='boolean'?obj.continuePages:session,wordRepeatCount:normalizeRepeatCount(obj.wordRepeatCount),ayahRepeatCount:normalizeRepeatCount(obj.ayahRepeatCount),autoWordRepeatCount:normalizeAutoRepeatCount(obj.autoWordRepeatCount)};
 }
 type Props = {
   prefs: TimedPreferences; onChange: (patch: Partial<TimedPreferences>) => void;
@@ -71,6 +71,14 @@ export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=
               {MEANING_PAUSE_SECONDS.map(seconds=><option key={seconds} value={seconds}>{seconds===0?'بدون توقف':seconds===1?'ثانية واحدة':seconds===2?'ثانيتان':seconds<=10?`${seconds} ثوانٍ`:`${seconds} ثانية`}</option>)}
             </select>
           </label>
+          <label className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-2 py-1">
+            <span className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground"><Repeat2 className="h-4 w-4 shrink-0 text-primary"/> تكرار الكلمة تلقائيًا</span>
+            <select aria-label="عدد مرات التكرار التلقائي للكلمة" value={normalizeAutoRepeatCount(prefs.autoWordRepeatCount)} onChange={e=>onChange({autoWordRepeatCount:normalizeAutoRepeatCount(Number(e.target.value))})} className="min-h-[44px] max-w-[55%] rounded-lg border border-border bg-background px-2 text-sm text-foreground">
+              <option value={0}>حسب طريقة القراءة</option>
+              {REPEAT_COUNTS.map(n=><option key={n} value={n}>{n===1?'بدون تكرار':n===2?'مرتان':n<=10?`${n} مرات`:`${n} مرة`}</option>)}
+            </select>
+          </label>
+          <p className="text-[10px] text-muted-foreground">تُعاد كلمة الغريب أو عبارتها بالتوقيت الموثوق قبل الانتقال، ثم تظهر وقفة المعنى مرة واحدة.</p>
           <p className={`text-xs ${status==='holding'?'text-primary font-bold':'text-muted-foreground'}`} role="status" data-ghareeb-timed-status={status}>
             {status==='holding'&&(recalling?`تذكّر المعنى (${holdSeconds} ث) · سيظهر تلقائيًا.`:`وقفة لقراءة المعنى (${holdSeconds} ث) · متابعة تلقائية.`)}
 

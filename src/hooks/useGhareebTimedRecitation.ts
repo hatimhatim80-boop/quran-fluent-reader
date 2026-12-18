@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GhareebWord, QuranPage } from '@/types/quran';
 import { getPageAyahRefs, type AyahRef } from '@/utils/pageAyahRefs';
 import { tokenizeReviewPage, pageReferencesMatch } from '@/utils/reviewPageTokens';
-import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, buildMeaningPausePoints, advanceTimedMeaningPause, normalizeMeaningPauseSeconds, smartMeaningSeconds, normalizeMeaningOffset, readTimedCheckpoint, normalizeRepeatCount, findReplayWordSpan, type TimedReadingCheckpoint, type GhareebStudyMode, type TimingMap } from '@/utils/ghareebTimedMeaning';
+import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, buildMeaningPausePoints, advanceTimedMeaningPause, automaticWordRenditions, findReplaySpanAtPoint, normalizeMeaningPauseSeconds, smartMeaningSeconds, normalizeMeaningOffset, readTimedCheckpoint, normalizeRepeatCount, findReplayWordSpan, type TimedReadingCheckpoint, type GhareebStudyMode, type TimingMap } from '@/utils/ghareebTimedMeaning';
 import { getData } from '@/services/dataSource';
 import { resolvePlayableUrl, stopAudio, TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 
@@ -31,6 +31,7 @@ interface Props {
   reciterId: string;
   rate: number;
   meaningPauseSeconds: number;
+  autoWordRepeatCount?:number;
   smartPause:boolean;
   studyMode:GhareebStudyMode;
   meaningOffsetMs:number;
@@ -187,7 +188,8 @@ export function useGhareebTimedRecitation(props: Props) {
           const verseLength=verseText.get(key)?.length ?? 0;
           const finalWordEnd=Math.max(-1,...(timingMap[key]??[]).filter(row=>row[1]===verseLength).map(row=>row[3]));
           const isFinalBoundary=(ms:number)=>finalWordEnd>=0&&ms===finalWordEnd;
-          const repeated=new Set<number>();
+          const autoRenditions=new Map<number,number>();
+          let autoProgressPoint:number|null=null;
           const total=manual?normalizeRepeatCount(manual.count):1;
           let rendition=1,loopRestarting=false,loopComplete=!manual;
           if(manual)setRepeatProgress({kind:manual.kind,current:1,total});
@@ -201,7 +203,7 @@ export function useGhareebTimedRecitation(props: Props) {
           const finish=(err?:Error)=>{
             if(done)return;done=true;cancelAnimationFrame(frame);
             ownedHold?.cancel();
-            if(isCurrent())finishRepeat();
+            if(isCurrent()){finishRepeat();setRepeatProgress(null);}
             audio.removeEventListener('ended',onEnd);audio.removeEventListener('error',onError);
             signal.removeEventListener('abort',onAbort);
             if(err)reject(err);else resolve();
@@ -213,7 +215,7 @@ export function useGhareebTimedRecitation(props: Props) {
             void seekToVerifiedTime(audio,from,signal).then(async()=>{
               if(!isCurrent()||done)return;
               cursor=points.findIndex(p=>p.endMs>from);if(cursor<0)cursor=points.length;
-              lastMeaning=-1;repeated.clear();setRecalling(false);
+              lastMeaning=-1;autoRenditions.clear();autoProgressPoint=null;setRecalling(false);
               if(manual.kind==='ayah')setMeaning(-1);
               saveCheckpoint(from);
               await audio.play();
@@ -292,25 +294,36 @@ export function useGhareebTimedRecitation(props: Props) {
             const base=normalizeMeaningPauseSeconds(config.meaningPauseSeconds);
             // During the intermediate explicit renditions, keep the recitation flowing.
             // The final rendition uses the configured reading/recall pause.
-            const enabled=!interim()&&(base>0||config.smartPause||config.studyMode!=='listen');
-            const result=advanceTimedMeaningPause(points,cursor,audio.currentTime*1000,enabled,finalWordEnd,audio.ended);
+            const holdEnabled=!interim()&&(base>0||config.smartPause||config.studyMode!=='listen');
+            const autoEnabled=!interim()&&automaticWordRenditions(config.autoWordRepeatCount,config.studyMode)>1;
+            const result=advanceTimedMeaningPause(points,cursor,audio.currentTime*1000,holdEnabled||autoEnabled||autoProgressPoint!==null,finalWordEnd,audio.ended);
             cursor=result.cursor;
             if(!result.point)return false;
             if(config.studyMode==='review'&&!config.needsReview(result.point.index))return false;
             const explicitTarget=manual&&(manual.kind==='ayah'||wordSpan?.index===result.point.index);
-            if(config.studyMode==='memorize'&&!explicitTarget&&!repeated.has(result.point.index)){
-              const beginning=windows.find(w=>w.index===result.point!.index)?.startMs;
-              if(beginning!==undefined&&beginning<result.point.endMs){
-                repeated.add(result.point.index);
-                cancelAnimationFrame(frame);
-                try{
-                  audio.pause();audio.currentTime=beginning/1000;
-                  cursor=Math.max(0,result.cursor-1);lastMeaning=-1;saveCheckpoint(beginning);
-                  audio.play().then(()=>{if(isCurrent()&&!done){setStatus('playing');sample();}}).catch(()=>finish(new Error('تعذر تكرار الكلمة')));
-                  return true;
-                }catch{/* keep the regular meaning pause if seeking is unavailable */}
+            const pointId=result.cursor-1;
+            const repeatTotal=automaticWordRenditions(config.autoWordRepeatCount,config.studyMode,!!explicitTarget);
+            const heard=autoRenditions.get(pointId)??1;
+            if(!interim()&&heard<repeatTotal){
+              const span=findReplaySpanAtPoint(windows,result.point);
+              if(span&&span.startMs<span.endMs){
+                autoRenditions.set(pointId,heard+1);
+                autoProgressPoint=pointId;
+                loopRestarting=true;cancelAnimationFrame(frame);audio.pause();setStatus('loading');
+                cursor=pointId;lastMeaning=-1;saveCheckpoint(span.startMs);
+                setMeaning(result.point.index);
+                void seekToVerifiedTime(audio,span.startMs,signal).then(async()=>{
+                  if(!isCurrent()||done)return;
+                  await audio.play();
+                  if(!isCurrent()||done)return;
+                  loopRestarting=false;setRepeatProgress({kind:'word',current:heard+1,total:repeatTotal});
+                  setStatus('playing');sample();
+                }).catch(()=>{if(isCurrent()&&!done)finish(new Error('تعذر تكرار الكلمة تلقائيًا من موضعها الموثق.'));});
+                return true;
               }
             }
+            if(autoProgressPoint!==null){autoProgressPoint=null;setRepeatProgress(null);}
+            if(!holdEnabled)return false;
             const minimum=base||3;
             const seconds=config.smartPause?smartMeaningSeconds(snapshot.words[result.point.index]?.meaning||'',minimum):minimum;
             // A render frame can cross a word boundary by a few milliseconds.
