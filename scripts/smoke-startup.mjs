@@ -31,6 +31,20 @@ try {
   assert.equal(await page.locator('[data-qfr-render-error]').count(),0);
   assert.equal(await page.getByText('حدث خطأ غير متوقع',{exact:true}).count(),0);
   assert.deepEqual(errors,[]);
+  await page.evaluate(()=>localStorage.setItem('quran-app-setup-done','1'));
+  await page.goto(base+'/mushaf',{waitUntil:'domcontentloaded'});
+  const timedSwitch = page.getByRole('button',{name:/التلاوة مع إظهار الغريب/});
+  await timedSwitch.waitFor({timeout:60000});
+  await timedSwitch.click();
+  await page.getByLabel('القارئ المتزامن').waitFor({timeout:20000});
+  assert.equal(await page.getByLabel('القارئ المتزامن').locator('option').count(),3);
+  await page.getByLabel('القارئ المتزامن').selectOption('timed-afasy');
+  await page.getByLabel('سرعة التلاوة').selectOption('0.75');
+  assert.equal(await timedSwitch.getAttribute('aria-pressed'),'true');
+  await timedSwitch.click();
+  assert.equal(await page.getByLabel('القارئ المتزامن').count(),0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: synchronized ghareeb recitation controls open and preserve reader startup');
   // Exercise a missing JS bundle, as can happen during an interrupted update.
   const recovery = await context.newPage();
   await recovery.route('**/assets/*.js', route=>route.abort());

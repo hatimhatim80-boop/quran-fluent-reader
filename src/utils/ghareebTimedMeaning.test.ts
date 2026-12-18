@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { parseTanzilAyahWords, findUniquePhrase, buildMeaningWindows, meaningIndexAt, type TimingMap } from './ghareebTimedMeaning';
+import type { GhareebWord } from '@/types/quran';
+const word = (text: string, ayah = 2, surah = 2): GhareebWord => ({
+  wordText: text, meaning: 'معنى', surahName: 'البقرة', surahNumber: surah, verseNumber: ayah,
+  pageNumber: 2, wordIndex: 99, order: 0, uniqueKey: text,
+});
+describe('timed ghareeb mapping', () => {
+  it('keeps numbered basmala and removes the unnumbered preface', () => {
+    const parsed = parseTanzilAyahWords('1|1|بسم الله الرحمن الرحيم\n2|1|بسم الله الرحمن الرحيم الم\n9|1|براءة من الله\n2|2|ذلك الكتاب لا ريب فيه هدى للمتقين');
+    expect(parsed.get('1:1')).toHaveLength(4);
+    expect(parsed.get('2:1')).toEqual(['الم']);
+    expect(parsed.get('9:1')).toHaveLength(3);
+    expect(parsed.get('2:2')).toHaveLength(7);
+  });
+  it('uses unique phrase positions and never dictionary order', () => {
+    const verse = ['ذلك','الكتاب','لا','ريب','فيه'];
+    expect(findUniquePhrase(verse,'رَيْب')).toEqual([3,4]);
+    expect(findUniquePhrase(['رب','رب'],'رب')).toBeNull();
+    const result = buildMeaningWindows({surah:2,ayah:2},verse,[[0,1,0,200],[1,2,200,400],[2,3,400,600],[3,4,600,1000],[4,5,1000,1200]], [word('ريب',3),word('رَيْب'),word('الكتاب')]);
+    expect(result).toEqual([{index:2,startMs:200,endMs:400},{index:1,startMs:600,endMs:1000}]);
+    expect(meaningIndexAt(result,199)).toBe(-1);
+    expect(meaningIndexAt(result,200)).toBe(2);
+    expect(meaningIndexAt(result,600)).toBe(1);
+    expect(meaningIndexAt(result,1700)).toBe(-1);
+  });
+  it('skips token count mismatches, ambiguous repetitions, and merged segments', () => {
+    const r={surah:2,ayah:2};
+    expect(buildMeaningWindows(r,['لا','ريب'],[[0,1,0,300]],[word('لا')])).toEqual([]);
+    expect(buildMeaningWindows(r,['رب','رب'],[[0,1,0,300],[1,2,300,600]],[word('رب')])).toEqual([]);
+    expect(buildMeaningWindows(r,['لا','ريب'],[[0,2,0,900]],[word('ريب')])).toEqual([]);
+    expect(buildMeaningWindows(r,['لا','ريب'],[[0,2,0,900]],[word('لا ريب')])).toEqual([{index:0,startMs:0,endMs:900}]);
+  });
+  it('includes the complete three exact-edition timing datasets and maps real verses', () => {
+    const words = parseTanzilAyahWords(readFileSync('public/data/quran-tanzil.txt','utf8'));
+    expect(words.size).toBe(6236);
+    for(const edition of ['Husary_64kbps','Alafasy_128kbps','Minshawy_Murattal_128kbps']) {
+      const data: TimingMap = JSON.parse(readFileSync('public/data/ghareeb-word-timings/'+edition+'.json','utf8'));
+      expect(Object.keys(data)).toHaveLength(6236);
+      expect(Math.max(...data['1:1'].map(r=>r[1]))).toBe(4);
+      expect(Math.max(...data['2:2'].map(r=>r[1]))).toBe(7);
+      const windows = buildMeaningWindows({surah:2,ayah:2},words.get('2:2')!,data['2:2'],[word('رَيْب')]);
+      expect(windows.length).toBeGreaterThan(0);
+      expect(meaningIndexAt(windows,windows[0].startMs)).toBe(0);
+      const verified = [...words].filter(([key, ws])=>data[key]?.length && Math.max(...data[key].map(r=>r[1]))===ws.length).length;
+      expect(verified).toBeGreaterThan(5300);
+    }
+  });
+});

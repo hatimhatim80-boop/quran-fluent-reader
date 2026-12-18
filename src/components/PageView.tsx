@@ -185,13 +185,13 @@ export function PageView({
 
   // Notify parent when rendered words change
   useEffect(() => {
-    const keysString = renderedWords.map(w => w.uniqueKey).join(',');
+    const keysString = `${page.pageNumber}:${renderedWords.map(w => w.uniqueKey + ':' + w.wordText).join(',')}`;
     if (keysString !== lastRenderedKeysRef.current) {
       lastRenderedKeysRef.current = keysString;
       console.log('[PageView] Rendered words updated:', renderedWords.length, 'words');
       onRenderedWordsChange?.(renderedWords);
     }
-  }, [renderedWords, onRenderedWordsChange]);
+  }, [renderedWords, onRenderedWordsChange, page.pageNumber]);
 
   const tokenMatchMap = useMemo(() => {
     return buildTokenMatchMap(matchResults);

@@ -23,7 +23,7 @@ jobs:
         run: npm ci
 
       - name: Test review session planning
-        run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts
+        run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts src/utils/ghareebTimedMeaning.test.ts
 
       - name: Prepare OTA version before building
         run: |

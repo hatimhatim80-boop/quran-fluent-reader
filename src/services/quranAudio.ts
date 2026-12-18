@@ -73,6 +73,11 @@ export const PROVIDERS: Record<string, AudioProvider> = {
     name: 'مؤسسة القرآن (verses.quran.foundation)',
     buildUrl: (r, s, a) => `https://verses.quran.foundation/${r.path}/${pad3(s)}${pad3(a)}.mp3`,
   },
+  everyayah: {
+    id: 'everyayah',
+    name: 'EveryAyah — تسجيل مطابق لتوقيت الكلمات',
+    buildUrl: (r, s, a) => `https://everyayah.com/data/${r.path}/${pad3(s)}${pad3(a)}.mp3`,
+  },
   islamicnetwork: {
     id: 'islamicnetwork',
     name: 'شبكة القرآن (cdn.islamic.network)',
@@ -126,7 +131,14 @@ export const CDN_RECITERS: Reciter[] = [
   { id: 'shatri', name: 'أبو بكر الشاطري', narration: 'hafs', provider: 'quranfoundation', kind: 'perAyah', path: 'Shatri/mp3' },
 ];
 
-export const RECITERS: Reciter[] = [...KFGQPC_RECITERS, ...CDN_RECITERS];
+/** Separate recording editions: do not substitute another bitrate or source. */
+export const TIMED_GHAREEB_RECITERS: Reciter[] = [
+  { id: 'timed-husary', name: 'محمود خليل الحصري (مرتل)', narration: 'hafs', provider: 'everyayah', kind: 'perAyah', path: 'Husary_64kbps' },
+  { id: 'timed-afasy', name: 'مشاري راشد العفاسي', narration: 'hafs', provider: 'everyayah', kind: 'perAyah', path: 'Alafasy_128kbps' },
+  { id: 'timed-minshawy', name: 'محمد صديق المنشاوي (مرتل)', narration: 'hafs', provider: 'everyayah', kind: 'perAyah', path: 'Minshawy_Murattal_128kbps' },
+];
+
+export const RECITERS: Reciter[] = [...KFGQPC_RECITERS, ...CDN_RECITERS, ...TIMED_GHAREEB_RECITERS];
 
 export const DEFAULT_RECITER_ID = 'kfgqpc-hudhaify-hafs';
 

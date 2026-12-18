@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AutoPlayDebugPanel } from './AutoPlayDebugPanel';
 import { useQuranData } from '@/hooks/useQuranData';
 import { useAutoPlay } from '@/hooks/useAutoPlay';
+import { useGhareebTimedRecitation } from '@/hooks/useGhareebTimedRecitation';
+import { GhareebRecitationControls, readTimedPreferences, type TimedPreferences } from './GhareebRecitationControls';
 import { useKeepAwake } from '@/hooks/useKeepAwake';
 import { GhareebWord } from '@/types/quran';
 import { PageView } from './PageView';
@@ -85,6 +87,26 @@ export function QuranReader() {
   }, [currentPage, resolvedSessionId, updateSession]);
 
   const [renderedWords, setRenderedWords] = useState<GhareebWord[]>([]);
+  const [renderedPage, setRenderedPage] = useState(0);
+  const [timedNextPage, setTimedNextPage] = useState<number | null>(null);
+  const [localTimedPrefs, setLocalTimedPrefs] = useState<TimedPreferences>(() => {
+    try { return readTimedPreferences(JSON.parse(localStorage.getItem('ghareeb-timed-preferences') || 'null')); }
+    catch { return readTimedPreferences(null); }
+  });
+  const savedTimedPrefs = useSessionsStore(s => s.sessions.find(x => x.id === resolvedSessionId)?.quizSettings?.ghareebTimedRecitation);
+  const timedPrefs = resolvedSessionId ? readTimedPreferences(savedTimedPrefs) : localTimedPrefs;
+  const timedAllowed = !activeSessionType || activeSessionType === 'ghareeb-read' || activeSessionType === 'ghareeb';
+  const timedEnabled = timedAllowed && timedPrefs.enabled;
+  const saveTimedPrefs = (patch: Partial<TimedPreferences>) => {
+    const next = { ...timedPrefs, ...patch };
+    if (resolvedSessionId) {
+      const session = useSessionsStore.getState().getSession(resolvedSessionId);
+      if (session) updateSession(resolvedSessionId, { quizSettings: { ...session.quizSettings, ghareebTimedRecitation: next } });
+    } else {
+      setLocalTimedPrefs(next);
+      try { localStorage.setItem('ghareeb-timed-preferences', JSON.stringify(next)); } catch { /* storage denied */ }
+    }
+  };
   const [showIndex, setShowIndex] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [showSRS, setShowSRS] = useState(false);
@@ -315,25 +337,62 @@ export function QuranReader() {
     currentPage,
   });
 
-  useKeepAwake(keepScreenAwake && isPlaying);
+  const timedReady = timedEnabled && renderedPage === currentPage && !isLoading && !showSRS && mqMode === 'closed' && !tahfeezMode;
+  const timed = useGhareebTimedRecitation({
+    enabled: timedReady, page: pageData, words: renderedWords,
+    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate,
+    onMeaning: index => { if (index >= 0) setCurrentWordIndex(index); },
+    onPageComplete: () => {
+      const cur = currentPageRef.current;
+      const range = getGhareebPagesRange();
+      const pos = range?.indexOf(cur) ?? -1;
+      const next = range ? (pos >= 0 ? range[pos + 1] : undefined)
+        : (autoAdvancePageRef.current && cur < totalPages ? cur + 1 : undefined);
+      const session = resolvedSessionId ? useSessionsStore.getState().getSession(resolvedSessionId) : undefined;
+      if (next && next <= totalPages && (!session?.endPage || next <= session.endPage)) {
+        setTimedNextPage(next);
+        goToPage(next);
+      }
+    },
+  });
+  useEffect(() => {
+    if (timedEnabled) { stop(); setShowPageEndBanner(false); }
+    else setTimedNextPage(null);
+  }, [timedEnabled, stop]);
+  useEffect(() => {
+    if (timedNextPage !== null && timedNextPage === currentPage && timedReady) {
+      setTimedNextPage(null);
+      void timed.start();
+    }
+  }, [timedNextPage, currentPage, timedReady, timed.start]);
+  useKeepAwake(keepScreenAwake && (isPlaying || timed.status === 'playing'));
 
   const handleRenderedWordsChange = useCallback((words: GhareebWord[]) => {
     if (settings.debugMode) console.log('[QuranReader] Rendered words:', words.length);
     setRenderedWords(words);
-  }, [settings.debugMode]);
+    setRenderedPage(currentPage);
+  }, [settings.debugMode, currentPage]);
 
   const handleWordClick = useCallback((_: GhareebWord, index: number) => {
+    if (timedEnabled) { timed.stop(); setTimedNextPage(null); setCurrentWordIndex(index); return; }
     jumpTo(index);
     // Start autoplay on word click if setting enabled OR bars are hidden
     if ((autoPlayOnWordClick || hideBars) && !isPlaying) {
       // Use resume() instead of play() to start from the clicked word, not from 0
       setTimeout(() => resume(), 50);
     }
-  }, [jumpTo, autoPlayOnWordClick, hideBars, isPlaying, resume]);
+  }, [jumpTo, autoPlayOnWordClick, hideBars, isPlaying, resume, timedEnabled, timed.stop, setCurrentWordIndex]);
 
   const handlePlayPause = useCallback(() => {
+    if (timedEnabled) {
+      if (timed.status === 'playing') timed.pause();
+      else if (timed.status === 'paused') void timed.resume();
+      else if (timed.status === 'loading') timed.stop();
+      else if (timedReady) void timed.start();
+      return;
+    }
     isPlaying ? pause() : play();
-  }, [isPlaying, play, pause]);
+  }, [isPlaying, play, pause, timedEnabled, timedReady, timed.status, timed.pause, timed.resume, timed.stop, timed.start]);
 
   // ── Banner action handlers ────────────────────────────────────────────────
   const handleBannerRepeat = useCallback(() => {
@@ -436,7 +495,7 @@ export function QuranReader() {
     );
   }
 
-  const meaningActive = isPlaying || currentWordIndex >= 0;
+  const meaningActive = timedEnabled ? timed.activeIndex >= 0 : isPlaying || currentWordIndex >= 0;
 
   return (
     <div className="bg-background flex min-h-screen" dir="rtl" ref={contentRef}>
@@ -596,7 +655,7 @@ export function QuranReader() {
             <div className="max-w-2xl mx-auto px-3 py-2">
               <div className="flex items-center justify-between gap-2">
                 <Toolbar
-                  isPlaying={isPlaying}
+                  isPlaying={timedEnabled ? timed.status === 'playing' : isPlaying}
                   onPlayPause={handlePlayPause}
                   wordsCount={renderedWords.length}
                   currentWordIndex={currentWordIndex}
@@ -606,7 +665,7 @@ export function QuranReader() {
                   allWords={allGhareebWords}
                   renderedWords={renderedWords}
                   onNavigateToPage={goToPage}
-                  onHighlightWord={jumpTo}
+                  onHighlightWord={(index) => { if (timedEnabled) { timed.stop(); setCurrentWordIndex(index); } else jumpTo(index); }}
                   onRefreshData={() => window.location.reload()}
                   onForceRebuild={() => window.location.reload()}
                 />
@@ -616,6 +675,24 @@ export function QuranReader() {
           </div>
         )}
 
+        {timedAllowed && !hideBars && (
+          <GhareebRecitationControls
+            prefs={timedPrefs}
+            onChange={patch => {
+              if (patch.enabled !== undefined || patch.reciterId !== undefined) {
+                timed.stop(); setTimedNextPage(null); stop();
+              }
+              saveTimedPrefs(patch);
+            }}
+            status={timed.status}
+            error={timed.error}
+            unmatched={timed.unmatched}
+            activeRef={timed.activeRef}
+            ready={timedReady}
+            onPlayPause={handlePlayPause}
+            onStop={() => { setTimedNextPage(null); timed.stop(); setCurrentWordIndex(-1); }}
+          />
+        )}
         {/* Page Content */}
         <div
           className="w-full max-w-2xl mx-auto px-1 sm:px-3 py-2 sm:py-6"
@@ -633,9 +710,9 @@ export function QuranReader() {
               <PageView
                 page={pageData}
                 ghareebWords={pageWords}
-                highlightedWordIndex={currentWordIndex}
+                highlightedWordIndex={timedEnabled && timed.status !== 'idle' ? timed.activeIndex : currentWordIndex}
                 meaningEnabled={meaningActive}
-                isPlaying={isPlaying}
+                isPlaying={timedEnabled ? timed.status === 'playing' || timed.status === 'paused' : isPlaying}
                 onWordClick={handleWordClick}
                 onRenderedWordsChange={handleRenderedWordsChange}
                 hidePageBadge={false}
@@ -789,7 +866,7 @@ export function QuranReader() {
                     <GhareebSourceSettings compact />
                   </div>
                 </details>
-                {renderedWords.length > 0 && (
+                {!timedEnabled && renderedWords.length > 0 && (
                   <AutoPlayControls
                     isPlaying={isPlaying}
                     speed={speed}
@@ -837,7 +914,7 @@ export function QuranReader() {
 
         {/* Page End Banner - shows when autoplay finishes a page */}
         <PageEndBanner
-          visible={showPageEndBanner}
+          visible={showPageEndBanner && !timedEnabled}
           onRepeat={handleBannerRepeat}
           onNextPage={handleBannerNextPage}
           onRevealAll={handleBannerRevealAll}
@@ -846,14 +923,13 @@ export function QuranReader() {
         />
 
         {/* Floating speed control */}
-        <SpeedControlWidget
+        {!timedEnabled && <SpeedControlWidget
           value={speed}
           onChange={(v) => setSpeed(v)}
           label="سرعة ظهور الكلمة"
           min={0.1}
           max={30}
-          
-        />
+        />}
 
         {/* Show bars button - floating when bars are hidden, appears on double-tap for 3s */}
         {hideBars && (

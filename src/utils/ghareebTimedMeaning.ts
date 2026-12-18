@@ -1,0 +1,77 @@
+import type { GhareebWord } from '@/types/quran';
+import { canonicalize } from './canonicalMatch';
+import type { AyahRef } from './pageAyahRefs';
+
+/** quran-align uses zero-based [startWord, exclusiveEndWord, startMs, endMs]. */
+export type WordTiming = [number, number, number, number];
+export type TimingMap = Record<string, WordTiming[]>;
+export type MeaningWindow = { index: number; startMs: number; endMs: number };
+export const ayahKey = (ref: AyahRef) => `${ref.surah}:${ref.ayah}`;
+const wordsOf = (text: string) => text.split(/\s+/).map(canonicalize).filter(Boolean);
+const BASMALA = wordsOf('بسم الله الرحمن الرحيم');
+
+/** Tanzil includes the unnumbered basmala in the first verse of most surahs.
+ * It is not word 0 of those verses; retain the numbered Fatiha verse and
+ * the actual basmala occurring within an ayah. */
+export function parseTanzilAyahWords(text: string): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^(\d+)\|(\d+)\|(.*)$/);
+    if (!match) continue;
+    const surah = Number(match[1]), ayah = Number(match[2]);
+    let words = wordsOf(match[3]);
+    if (surah !== 1 && surah !== 9 && ayah === 1 && words.length > 4 &&
+        BASMALA.every((word, i) => words[i] === word)) words = words.slice(4);
+    if (words.length) result.set(`${surah}:${ayah}`, words);
+  }
+  return result;
+}
+
+/** Exact, unique match within the referenced ayah, not the ordinal in the
+ * ghareeb dictionary. Never infer which occurrence a repeated text means. */
+export function findUniquePhrase(verseWords: string[], phrase: string): [number, number] | null {
+  const parts = wordsOf(phrase);
+  if (!parts.length) return null;
+  const found: number[] = [];
+  for (let p = 0; p + parts.length <= verseWords.length; p++) {
+    if (parts.every((word, i) => word === verseWords[p+i])) found.push(p);
+  }
+  return found.length === 1 ? [found[0], found[0] + parts.length] : null;
+}
+
+/** Map verified source segments to visible dictionary entries. Missing,
+ * ambiguous or grouped timing boundaries are not interpolated. */
+export function buildMeaningWindows(ref: AyahRef, verseWords: string[], timings: WordTiming[], displayedWords: GhareebWord[]): MeaningWindow[] {
+  const valid = timings.filter(row => Array.isArray(row) && row.length === 4 &&
+    row.every(Number.isFinite) && Number.isInteger(row[0]) && Number.isInteger(row[1]) &&
+    row[0] >= 0 && row[1] > row[0] && row[2] >= 0 && row[3] > row[2]);
+  // A different tokenization/source must never shift a word's meaning.
+  if (!verseWords.length || !valid.length || Math.max(...valid.map(row => row[1])) !== verseWords.length) return [];
+  const windows: MeaningWindow[] = [];
+  const matches = displayedWords.flatMap((word, index) => {
+    if (word.surahNumber !== ref.surah || word.verseNumber !== ref.ayah) return [];
+    const span = findUniquePhrase(verseWords, word.wordText);
+    return span ? [{ index, span }] : [];
+  });
+  for (const [startWord, endWord, startMs, endMs] of valid) {
+    const matching = matches.filter(({span}) => startWord >= span[0] && endWord <= span[1]);
+    if (!matching.length) continue;
+    // Overlapping entries can share the very same spoken word. Prefer the most
+    // specific (shortest) phrase; stable rendering order breaks exact ties.
+    matching.sort((a,b) => (a.span[1]-a.span[0]) - (b.span[1]-b.span[0]) || a.index-b.index);
+    windows.push({ index: matching[0].index, startMs, endMs });
+  }
+  return windows.sort((a,b) => a.startMs-b.startMs || a.endMs-b.endMs);
+}
+
+/** Uses the actual media clock; 700 ms reading grace, never shows ahead of
+ * the recorded word and never masks the next timed meaning. */
+export function meaningIndexAt(windows: MeaningWindow[], timeMs: number, graceMs = 700): number {
+  if (!Number.isFinite(timeMs) || timeMs < 0) return -1;
+  let lo=0, hi=windows.length-1, found=-1;
+  while (lo<=hi) {
+    const mid=(lo+hi)>>1;
+    if(windows[mid].startMs <= timeMs) { found=mid; lo=mid+1; } else hi=mid-1;
+  }
+  return found >= 0 && timeMs < windows[found].endMs + graceMs ? windows[found].index : -1;
+}
