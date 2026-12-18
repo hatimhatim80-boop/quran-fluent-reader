@@ -184,6 +184,9 @@ export function useGhareebTimedRecitation(props: Props) {
         await new Promise<void>((resolve,reject)=>{
           let frame=0,done=false,cursor=0,lastMeaning=-1;
           const points=buildMeaningPausePoints(windows);
+          const verseLength=verseText.get(key)?.length ?? 0;
+          const finalWordEnd=Math.max(-1,...(timingMap[key]??[]).filter(row=>row[1]===verseLength).map(row=>row[3]));
+          const isFinalBoundary=(ms:number)=>finalWordEnd>=0&&ms===finalWordEnd;
           const repeated=new Set<number>();
           const total=manual?normalizeRepeatCount(manual.count):1;
           let rendition=1,loopRestarting=false,loopComplete=!manual;
@@ -222,7 +225,7 @@ export function useGhareebTimedRecitation(props: Props) {
           const tryReplayBoundary=(ended=false)=>{
             if(!manual||loopComplete)return false;
             if(loopRestarting)return true;
-            const reached=manual.kind==='ayah'?ended:ended||audio.currentTime*1000>=wordSpan!.endMs;
+            const reached=manual.kind==='ayah'?ended:ended||(!isFinalBoundary(wordSpan!.endMs)&&audio.currentTime*1000>=wordSpan!.endMs);
             if(!reached)return false;
             if(interim()){restartRendition();return true;}
             finishRepeat();return false;
@@ -290,7 +293,10 @@ export function useGhareebTimedRecitation(props: Props) {
             // During the intermediate explicit renditions, keep the recitation flowing.
             // The final rendition uses the configured reading/recall pause.
             const enabled=!interim()&&(base>0||config.smartPause||config.studyMode!=='listen');
-            const result=advanceMeaningPause(points,cursor,audio.currentTime*1000,enabled?1:0);
+            const nextPoint=points[cursor];
+            if(nextPoint&&isFinalBoundary(nextPoint.endMs)&&!audio.ended)return false;
+            const timeMs=audio.ended&&nextPoint&&isFinalBoundary(nextPoint.endMs)?nextPoint.endMs:audio.currentTime*1000;
+            const result=advanceMeaningPause(points,cursor,timeMs,enabled?1:0);
             cursor=result.cursor;
             if(!result.point)return false;
             if(config.studyMode==='review'&&!config.needsReview(result.point.index))return false;
