@@ -20,6 +20,8 @@ interface GhareebWordPopoverProps {
   dataTokenIndex?: number;
   pageNumber?: number;
   wasSeen?: boolean;
+  trackSeen?:boolean;
+  onMeaningShown?:(key:string)=>void;
   mastery?:'mastered'|'learning';
   suppressMeaning?:boolean;
   extraClassName?: string;
@@ -40,6 +42,8 @@ export function GhareebWordPopover({
   dataTokenIndex,
   pageNumber,
   wasSeen = false,
+  trackSeen=false,
+  onMeaningShown,
   mastery,
   suppressMeaning=false,
   extraClassName,
@@ -238,6 +242,9 @@ export function GhareebWordPopover({
   // باقي useEffects كما هو...
 
   const portalTarget = containerRef.current;
+  // Mark only after a real definition has rendered, not from a numerical word index.
+  const meaningRendered=!!(isOpen&&position&&portalTarget&&effectiveMeaning.trim()&&effectiveMeaning!=='⚠️ لا يوجد معنى'&&(!isSharedWord||ghareebSourceSettings.sharedMeaningMode!=='ask'||askedSource||forceOpen));
+  useEffect(()=>{if(meaningRendered)onMeaningShown?.(word.uniqueKey);},[meaningRendered,onMeaningShown,word.uniqueKey]);
 
   const popoverStyle = {
     left: position?.x,
@@ -315,6 +322,8 @@ export function GhareebWordPopover({
         style={activeWordStyle}
         data-ghareeb-index={index}
         data-ghareeb-key={word.uniqueKey}
+        data-meaning-state={trackSeen?(isHighlighted?'active':wasSeen?'seen':'unseen'):undefined}
+        data-meaning-seen={trackSeen&&wasSeen?'true':undefined}
         data-color-idx={index % 5}
         data-surah-number={word.surahNumber}
         data-verse={word.verseNumber}

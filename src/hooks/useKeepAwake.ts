@@ -1,50 +1,22 @@
-import { useEffect, useRef } from 'react';
-
-/**
- * Activates the Screen Wake Lock API when `enabled` is true.
- * Automatically releases the lock when enabled becomes false or component unmounts.
- * Falls back gracefully on unsupported browsers.
- */
-export function useKeepAwake(enabled: boolean) {
-  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
-
-  useEffect(() => {
-    if (!enabled) {
-      wakeLockRef.current?.release().catch(() => {});
-      wakeLockRef.current = null;
-      return;
-    }
-
-    if (!('wakeLock' in navigator)) return; // not supported
-
-    let cancelled = false;
-
-    navigator.wakeLock.request('screen').then((lock) => {
-      if (cancelled) {
-        lock.release().catch(() => {});
-        return;
-      }
-      wakeLockRef.current = lock;
-
-      // Re-acquire after visibility change (e.g. tab switch)
-      const onVisibility = () => {
-        if (document.visibilityState === 'visible' && enabled && !wakeLockRef.current) {
-          navigator.wakeLock.request('screen').then((l) => {
-            wakeLockRef.current = l;
-          }).catch(() => {});
-        }
-      };
-      document.addEventListener('visibilitychange', onVisibility);
-      lock.addEventListener('release', () => {
-        wakeLockRef.current = null;
-        document.removeEventListener('visibilitychange', onVisibility);
-      });
-    }).catch(() => {});
-
-    return () => {
-      cancelled = true;
-      wakeLockRef.current?.release().catch(() => {});
-      wakeLockRef.current = null;
+import {useEffect} from 'react';
+/** Hold and reacquire the screen lock only while an active reading owns it. */
+export function useKeepAwake(enabled:boolean){
+  useEffect(()=>{
+    if(!enabled||!('wakeLock' in navigator))return;
+    let cancelled=false,pending=false,lock:WakeLockSentinel|null=null;
+    const acquire=async()=>{
+      if(cancelled||pending||lock||document.visibilityState!=='visible')return;
+      pending=true;
+      try{
+        const next=await navigator.wakeLock.request('screen');
+        if(cancelled||document.visibilityState!=='visible'){await next.release().catch(()=>{});return;}
+        lock=next;
+        next.addEventListener('release',()=>{if(lock===next)lock=null;},{once:true});
+      }catch{/* some platforms do not permit wake lock */}finally{pending=false;}
     };
-  }, [enabled]);
+    void acquire();
+    const visibility=()=>{if(document.visibilityState==='visible')void acquire();};
+    document.addEventListener('visibilitychange',visibility);
+    return()=>{cancelled=true;document.removeEventListener('visibilitychange',visibility);void lock?.release().catch(()=>{});lock=null;};
+  },[enabled]);
 }

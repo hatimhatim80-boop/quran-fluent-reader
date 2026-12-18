@@ -36,18 +36,19 @@ try {
   await page.goto(base+'/mushaf',{waitUntil:'domcontentloaded'});
   const timedSwitch = page.getByRole('button',{name:/التلاوة مع إظهار الغريب/});
   await timedSwitch.waitFor({timeout:60000});
-  await timedSwitch.click();
+  assert.equal(await timedSwitch.getAttribute('aria-pressed'),'true');
   await page.getByLabel('القارئ المتزامن').waitFor({timeout:20000});
+  assert.equal(await page.getByLabel('القارئ المتزامن').inputValue(),'timed-husary');
   assert.equal(await page.getByLabel('القارئ المتزامن').locator('option').count(),3);
   await page.getByLabel('القارئ المتزامن').selectOption('timed-afasy');
   await page.getByLabel('سرعة التلاوة').selectOption('0.75');
   const meaningPause=page.getByLabel('مدة التوقف عند المعنى');
-  assert.equal(await meaningPause.inputValue(),'0');
-  await meaningPause.selectOption('3');
-  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-preferences')).meaningPauseSeconds),3);
+  assert.equal(await meaningPause.inputValue(),'3');
+  await meaningPause.selectOption('4');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-preferences')).meaningPauseSeconds),4);
   await page.reload({waitUntil:'domcontentloaded'});
   await meaningPause.waitFor({timeout:60000});
-  assert.equal(await meaningPause.inputValue(),'3');
+  assert.equal(await meaningPause.inputValue(),'4');
   await meaningPause.selectOption('0');
   assert.equal(await timedSwitch.getAttribute('aria-pressed'),'true');
   await timedSwitch.click();
@@ -134,18 +135,20 @@ try {
   await timedPage.addInitScript(({durations})=>{
     localStorage.setItem('quran-app-setup-done','1');
     localStorage.setItem('quran-app-ghareeb-progress',JSON.stringify({currentPage:2,currentWordIndex:-1}));
-    localStorage.setItem('ghareeb-timed-preferences',JSON.stringify({enabled:true,reciterId:'timed-husary',rate:1,meaningPauseSeconds:2,focusOnPlay:false}));
-    window.__timedPlayCount=0;
+    localStorage.setItem('ghareeb-timed-preferences',JSON.stringify({enabled:true,reciterId:'timed-husary',rate:1,meaningPauseSeconds:3,smartPause:false,focusOnPlay:false,continuePages:false}));
+    window.__timedPlayCount=0;window.__timedStarts=[];
     window.Audio=class MockAudio extends EventTarget{
-      constructor(){super();this.paused=true;this.ended=false;this.currentTime=0;this.playbackRate=1;this._src='';this.duration=20;}
-      set src(url){this.pause();this._src=url;this.ended=false;this.currentTime=0;const m=url.match(/(\d{3})(\d{3})\.mp3/);this.duration=m?durations[Number(m[1])+':'+Number(m[2])]||20:20;}
+      constructor(){super();this.paused=true;this.ended=false;this.currentTime=0;this.playbackRate=1;this._src='';this.duration=20;this.readyState=4;this.seeking=false;}
+      set src(url){this.pause();clearTimeout(this._metadataTimer);this._src=url;this.ended=false;this.currentTime=0;this.readyState=0;const m=url.match(/(\d{3})(\d{3})\.mp3/);this.duration=m?durations[Number(m[1])+':'+Number(m[2])]||20:20;this._metadataTimer=setTimeout(()=>{this.readyState=4;this.dispatchEvent(new Event('loadedmetadata'));},10);}
+      set currentTime(value){if(value>0&&this.readyState===0)throw Error('seek attempted before metadata');this._time=value;}
+      get currentTime(){return this._time||0;}
       get src(){return this._src;}
       pause(){this.paused=true;clearInterval(this._timer);}
       load(){}
       removeAttribute(name){if(name==='src')this.src='';}
       play(){
         clearInterval(this._timer);if(this.ended){this.currentTime=0;this.ended=false;}
-        this.paused=false;window.__timedAudio=this;window.__timedPlayCount++;
+        this.paused=false;window.__timedAudio=this;window.__timedPlayCount++;window.__timedStarts.push({src:this.src,time:this.currentTime});
         this._timer=setInterval(()=>{
           if(this.paused)return;
           this.currentTime=Math.min(this.duration,this.currentTime+0.08*this.playbackRate);
@@ -168,16 +171,40 @@ try {
   await timedPage.waitForFunction(n=>window.__timedPlayCount>n,held.count,{timeout:5000});
   console.log('PASS: meaning pause freezes the media clock and resumes automatically');
   await timedPage.waitForFunction(n=>window.__timedPlayCount>n&&window.__timedAudio?.paused&&document.querySelector('[data-ghareeb-timed-status="holding"]'),held.count,{timeout:30000});
+  // Replay from the real word boundary and from the beginning of its ayah.
+  await timedPage.locator('[data-meaning-seen="true"]').first().waitFor({timeout:4000});
+  const wordCheckpoint=await timedPage.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-checkpoint-free')));
+  const beforeRepeat=await timedPage.evaluate(()=>({n:window.__timedPlayCount,src:window.__timedAudio.src}));
+  await timedPage.getByRole('button',{name:'إعادة الكلمة',exact:true}).click();
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>n,beforeRepeat.n,{timeout:15000});
+  const wordStart=await timedPage.evaluate(()=>window.__timedStarts.at(-1));
+  assert.equal(wordStart.src,beforeRepeat.src);
+  assert.ok(Math.abs(wordStart.time-wordCheckpoint.startMs/1000)<0.18,'word replay must use its verified starting offset');
+  await holding.waitFor({timeout:30000});
+  const beforeAyah=await timedPage.evaluate(()=>({n:window.__timedPlayCount,src:window.__timedAudio.src}));
+  await timedPage.getByRole('button',{name:'إعادة الآية',exact:true}).click();
+  await timedPage.waitForFunction(n=>window.__timedPlayCount>n,beforeAyah.n,{timeout:15000});
+  const ayahStart=await timedPage.evaluate(()=>window.__timedStarts.at(-1));
+  assert.equal(ayahStart.src,beforeAyah.src);assert.equal(ayahStart.time,0);
+  await holding.waitFor({timeout:30000});
+  console.log('PASS: replay word at its exact offset and ayah from zero');
   const skipped=await timedPage.evaluate(()=>window.__timedPlayCount);
   await timedPage.getByRole('button',{name:'متابعة التلاوة الآن',exact:true}).click();
   await timedPage.waitForFunction(n=>window.__timedPlayCount>n,skipped,{timeout:1500});
   await timedPage.waitForFunction(n=>window.__timedPlayCount>n&&window.__timedAudio?.paused&&document.querySelector('[data-ghareeb-timed-status="holding"]'),skipped,{timeout:30000});
   await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
   const stopped=await timedPage.evaluate(()=>window.__timedPlayCount);
-  await timedPage.waitForTimeout(2300);
+  await timedPage.waitForTimeout(3300);
   assert.equal(await timedPage.evaluate(()=>window.__timedPlayCount),stopped);
   assert.equal(await timedPage.evaluate(()=>window.__timedAudio.paused),true);
   await playButton.waitFor();
+  assert.equal(await timedPage.getByRole('button',{name:'إعادة الكلمة',exact:true}).isEnabled(),true);
+  assert.equal(await timedPage.getByRole('button',{name:'إعادة الآية',exact:true}).isEnabled(),true);
+  const seen=timedPage.locator('[data-meaning-state="seen"]').first(),unseen=timedPage.locator('[data-meaning-state="unseen"]').first();
+  await seen.waitFor({timeout:4000});await unseen.waitFor({timeout:4000});
+  assert.notEqual(await seen.evaluate(e=>getComputedStyle(e).color),await unseen.evaluate(e=>getComputedStyle(e).color));
+  const storedSeen=await timedPage.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-seen-v1-free-p2')||'[]'));
+  assert.ok(storedSeen.length>0);
   const savedCheckpoint=await timedPage.evaluate(()=>JSON.parse(localStorage.getItem('ghareeb-timed-checkpoint-free')||'null'));
   assert.equal(savedCheckpoint.page,2);assert.equal(savedCheckpoint.reciterId,'timed-husary');
   // Enable automatic focus and verify that not even a restore button remains.
@@ -192,6 +219,9 @@ try {
   await timedPage.locator('[data-ghareeb-reader-surface]').click({position:{x:8,y:8}});
   await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
   console.log('PASS: automatic page-only focus, tap to restore, saved checkpoint and safe stop');
+  await timedPage.reload({waitUntil:'domcontentloaded'});
+  await timedPage.locator('[data-meaning-seen="true"]').first().waitFor({timeout:60000});
+  console.log('PASS: seen colors persisted after stop and reload');
   assert.deepEqual(errors,[]);
   await timedContext.close();
   console.log('PASS: immediate continue and stop cancel the outstanding meaning pause');

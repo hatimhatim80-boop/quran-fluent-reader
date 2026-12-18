@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, List, Play, Pause, Square, RotateCcw, Target
 import type { LucideIcon } from 'lucide-react';
 
 type Props = {
+  seenCount?:number;showSeen?:boolean;canReplayWord?:boolean;canReplayAyah?:boolean;onRepeatWord?:()=>void;onRepeatAyah?:()=>void;
   page:number; minPage:number; maxPage:number; totalPages:number;
   playing:boolean; paused:boolean; loading:boolean; canPlay:boolean; canStop:boolean;
   holding?:boolean; holdSeconds?:number; recalling?:boolean;
@@ -42,6 +43,11 @@ export function GhareebReaderDock(p:Props){
       <DockButton icon={Target} label="تدريب المعنى" description="التدريب على المعنى" onClick={p.onQuiz}/>
       <DockButton icon={SlidersHorizontal} label="الأدوات" description="أدوات القراءة" onClick={p.onTools}/>
     </div>
+    {p.timed&&<div className="grid grid-cols-2 gap-1.5">
+      <button type="button" aria-label="إعادة الكلمة" disabled={!p.canReplayWord} onClick={p.onRepeatWord} className="min-h-[44px] rounded-lg bg-muted/70 flex items-center justify-center gap-1.5 text-xs font-semibold disabled:opacity-40"><RotateCcw className="h-4 w-4" aria-hidden="true"/>إعادة الكلمة</button>
+      <button type="button" aria-label="إعادة الآية" disabled={!p.canReplayAyah} onClick={p.onRepeatAyah} className="min-h-[44px] rounded-lg bg-muted/70 flex items-center justify-center gap-1.5 text-xs font-semibold disabled:opacity-40"><RotateCcw className="h-4 w-4" aria-hidden="true"/>إعادة الآية</button>
+    </div>}
+    {p.showSeen&&p.wordsCount>0&&<div className="flex items-center gap-2 text-[10px] text-muted-foreground"><span className="shrink-0">ظهرت {Math.min(p.seenCount??0,p.wordsCount)} / {p.wordsCount}</span><div role="progressbar" aria-label="المعاني التي ظهرت" aria-valuenow={Math.min(p.seenCount??0,p.wordsCount)} aria-valuemin={0} aria-valuemax={p.wordsCount} className="flex-1 h-1.5 rounded-full overflow-hidden bg-muted"><div className="h-full rounded-full bg-emerald-600" style={{width:Math.min(100,(p.seenCount??0)/p.wordsCount*100)+'%'}}/></div></div>}
     <p className="text-[10px] text-center text-muted-foreground leading-none" data-ghareeb-progress>{p.holding?`وقفة المعنى · ${p.holdSeconds??0} ث`:p.timed?'التلاوة مع المعاني':p.wordIndex>=0&&p.wordsCount?`الكلمة ${Math.min(p.wordIndex+1,p.wordsCount)} من ${p.wordsCount}`:`${p.wordsCount} كلمة غريب في الصفحة`}</p>
   </nav>;
 }

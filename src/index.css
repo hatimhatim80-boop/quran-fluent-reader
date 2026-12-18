@@ -1554,3 +1554,14 @@
 .memo-mushaf .quran-page {
   min-height: 0 !important;
 }
+
+/* Reading progress only: consistent contrast instead of the rotating dictionary palette.
+   Does not alter the Mushaf text or memorization/review overlays. */
+[data-meaning-state="unseen"] { color:#475569 !important; background-color:#e8eef5 !important; border-color:#adbecf !important; box-shadow:none !important; }
+[data-meaning-state="seen"] { color:#14532d !important; background-color:#dcfce7 !important; border-color:#69ad85 !important; box-shadow:none !important; }
+[data-meaning-state="active"] { color:#0c4a6e !important; background-color:#bae6fd !important; border-color:#0284c7 !important; box-shadow:0 0 0 1px #0284c7 !important; }
+.ghareeb-word--text-only[data-meaning-state="unseen"],.ghareeb-word--text-only[data-meaning-state="seen"],.ghareeb-word--text-only[data-meaning-state="active"] { background-color:transparent !important; border-color:transparent !important; box-shadow:none !important; }
+.dark [data-meaning-state="unseen"] { color:#cbd5e1 !important; background-color:#26384b !important; border-color:#60748a !important; }
+.dark [data-meaning-state="seen"] { color:#bbf7d0 !important; background-color:#17432f !important; border-color:#4d9671 !important; }
+.dark [data-meaning-state="active"] { color:#e0f2fe !important; background-color:#075985 !important; border-color:#38bdf8 !important; box-shadow:0 0 0 1px #38bdf8 !important; }
+.dark .ghareeb-word--text-only[data-meaning-state] {background-color:transparent !important;border-color:transparent !important;box-shadow:none !important;}

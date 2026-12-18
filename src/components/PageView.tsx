@@ -28,6 +28,8 @@ interface PageViewProps {
   hidePageBadge?: boolean;
   suppressMeaning?:boolean;
   masteryByKey?: ReadonlyMap<string,'mastered'|'learning'>;
+  seenWordKeys?:ReadonlySet<string>;
+  onMeaningShown?:(key:string)=>void;
   /** Force a specific display mode (used by hybrid overlay to force lines15) */
   forceDisplayMode?: string;
 }
@@ -73,6 +75,8 @@ export function PageView({
   onRenderedWordsChange,
   hidePageBadge,
   masteryByKey,
+  seenWordKeys,
+  onMeaningShown,
   suppressMeaning=false,
   forceDisplayMode,
 }: PageViewProps) {
@@ -468,7 +472,9 @@ export function PageView({
                   dataLineIndex={lineIdx}
                   dataTokenIndex={i}
                   pageNumber={page.pageNumber}
-                  wasSeen={highlightedWordIndex > sequentialIndex}
+                  wasSeen={seenWordKeys ? seenWordKeys.has(info.word.uniqueKey) : highlightedWordIndex > sequentialIndex}
+                  trackSeen={!!seenWordKeys}
+                  onMeaningShown={onMeaningShown}
                   mastery={masteryByKey?.get(info.word.uniqueKey)}
                   suppressMeaning={suppressMeaning}
                   activeHighlightStyle={activeHighlightStyle}
@@ -507,7 +513,11 @@ export function PageView({
                   dataLineIndex={lineIdx}
                   dataTokenIndex={i}
                   pageNumber={page.pageNumber}
-                  wasSeen={highlightedWordIndex > sequentialIndex}
+                  wasSeen={seenWordKeys ? seenWordKeys.has(info.word.uniqueKey) : highlightedWordIndex > sequentialIndex}
+                  trackSeen={!!seenWordKeys}
+                  onMeaningShown={onMeaningShown}
+                  mastery={masteryByKey?.get(info.word.uniqueKey)}
+                  suppressMeaning={suppressMeaning}
                   activeHighlightStyle={activeHighlightStyle}
                 >
                   {td.token}
@@ -586,7 +596,7 @@ export function PageView({
     return isLines15 
       ? <div className="quran-lines-container">{allElements}</div>
       : <div className="quran-page">{allElements}</div>;
-  }, [effectivePageText, page.pageNumber, ghareebWords, highlightedWordIndex, highlightedWordKey, meaningEnabled, disablePopover, isPlaying, onWordClick, surahContextByLine, tokenMatchMap, highlightVersion, displayMode, tahfeezMode, toggleTahfeezWord, isTahfeezSelected, rangeAnchor, setRangeAnchor, addItem, storedItems, activeHighlightStyle, isSameHighlightedWord, masteryByKey,suppressMeaning]);
+  }, [effectivePageText, page.pageNumber, ghareebWords, highlightedWordIndex, highlightedWordKey, meaningEnabled, disablePopover, isPlaying, onWordClick, surahContextByLine, tokenMatchMap, highlightVersion, displayMode, tahfeezMode, toggleTahfeezWord, isTahfeezSelected, rangeAnchor, setRangeAnchor, addItem, storedItems, activeHighlightStyle, isSameHighlightedWord, masteryByKey,suppressMeaning,seenWordKeys,onMeaningShown]);
 
   const pageBackgroundColor = useSettingsStore((s) => (s.settings.colors as any).pageBackgroundColor || '');
   const containerBorderColor = useSettingsStore((s) => (s.settings.colors as any).containerBorderColor || '');

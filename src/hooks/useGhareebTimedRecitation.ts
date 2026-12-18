@@ -44,6 +44,30 @@ interface Props {
 /** Separate, cancellable playback driven by HTMLAudioElement.currentTime.
  * No timers extrapolate word positions while the recording buffers/pauses.
  * An individual session owns the audio element and its object URL. */
+// Android WebView may ignore a seek set before the recording metadata arrives.
+// Never play an unverified offset: wait for metadata/seek completion, with abort and timeout.
+function waitForMedia(audio:HTMLAudioElement,event:'loadedmetadata'|'seeked',signal:AbortSignal):Promise<void>{
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){reject(new Error('تم إلغاء التلاوة'));return;}
+    let timer:ReturnType<typeof setTimeout>;
+    const clean=()=>{clearTimeout(timer);audio.removeEventListener(event,ok);audio.removeEventListener('error',fail);signal.removeEventListener('abort',abort);};
+    const ok=()=>{clean();resolve();};
+    const fail=()=>{clean();reject(new Error('تعذر الوصول إلى موضع التلاوة. حاول مجددًا أو نزّل التسجيل.'));};
+    const abort=()=>{clean();reject(new Error('تم إلغاء التلاوة'));};
+    audio.addEventListener(event,ok,{once:true});audio.addEventListener('error',fail,{once:true});
+    signal.addEventListener('abort',abort,{once:true});timer=setTimeout(fail,12000);
+  });
+}
+async function seekToVerifiedTime(audio:HTMLAudioElement,ms:number,signal:AbortSignal){
+  if(signal.aborted)throw new Error('تم إلغاء التلاوة');
+  if(ms===0&&audio.currentTime===0)return;
+  if(audio.readyState<1)await waitForMedia(audio,'loadedmetadata',signal);
+  if(signal.aborted)throw new Error('تم إلغاء التلاوة');
+  audio.currentTime=ms/1000;
+  if(audio.seeking)await waitForMedia(audio,'seeked',signal);
+  if(signal.aborted||Math.abs(audio.currentTime-ms/1000)>0.18)throw new Error('تعذر تحديد موضع الكلمة بدقة، لم تبدأ إعادة التلاوة.');
+}
+type ReplaySelection={kind:'word'|'ayah';wordKey:string};
 export function useGhareebTimedRecitation(props: Props) {
   const [status,setStatus] = useState<TimedStatus>('idle');
   const [error,setError] = useState('');
@@ -52,8 +76,10 @@ export function useGhareebTimedRecitation(props: Props) {
   const [unmatched,setUnmatched] = useState(0);
   const [holdSeconds,setHoldSeconds]=useState(0);
   const [recalling,setRecalling]=useState(false);
-  const replayRef=useRef<((kind:'word'|'ayah')=>boolean)|null>(null);
+  const lastWordRef=useRef<TimedReadingCheckpoint|null>(null);
+  const lastAyahRef=useRef<TimedReadingCheckpoint|null>(null);
   const [canReplayWord,setCanReplayWord]=useState(false);
+  const [canReplayAyah,setCanReplayAyah]=useState(false);
   const holdRef=useRef<{resume:()=>void;cancel:()=>void}|null>(null);
   const audioRef=useRef<HTMLAudioElement|null>(null);
   const runRef=useRef<AbortController|null>(null);
@@ -68,7 +94,7 @@ export function useGhareebTimedRecitation(props: Props) {
   const cancel=useCallback(()=>{
     runRef.current?.abort();
     runRef.current=null;
-    holdRef.current?.cancel();holdRef.current=null;setHoldSeconds(0);setRecalling(false);replayRef.current=null;setCanReplayWord(false);
+    holdRef.current?.cancel();holdRef.current=null;setHoldSeconds(0);setRecalling(false);
     const audio=audioRef.current;
     if(audio){audio.pause();audio.removeAttribute('src');audio.load();}
     setMeaning(-1); setActiveRef(null);
@@ -76,13 +102,17 @@ export function useGhareebTimedRecitation(props: Props) {
   const stop=useCallback(()=>{cancel();setStatus('idle');setError('');setUnmatched(0);},[cancel]);
   const wordSignature = props.words.map(w => [w.uniqueKey, w.wordText, w.surahNumber, w.verseNumber].join(':')).join('|');
   // Cancel on page/reciter change and whenever an overlay disables the mode.
-  useEffect(()=>{stop(); return ()=>cancel();},[props.page?.pageNumber,props.reciterId,props.enabled,props.checkpointScope,wordSignature,stop,cancel]);
+  useEffect(()=>{
+    lastWordRef.current=null;lastAyahRef.current=null;setCanReplayWord(false);setCanReplayAyah(false);
+    stop();return ()=>cancel();
+  },[props.page?.pageNumber,props.reciterId,props.checkpointScope,wordSignature,stop,cancel]);
+  useEffect(()=>{if(!props.enabled)stop();},[props.enabled,stop]);
   // Load local timing data on mode selection, without starting audio or requesting permission.
   useEffect(()=>{
     if(props.enabled) void Promise.all([loadTimings(props.reciterId),loadVerseWords()]).catch(()=>{});
   },[props.enabled,props.reciterId]);
   useEffect(()=>{if(audioRef.current) audioRef.current.playbackRate=props.rate;},[props.rate]);
-  const start=useCallback(async(checkpoint?:TimedReadingCheckpoint|null)=>{
+  const start=useCallback(async(checkpoint?:TimedReadingCheckpoint|null,selection?:ReplaySelection)=>{
     const snapshot=latest.current;
     if(!snapshot.enabled || !snapshot.page) return;
     cancel(); stopAudio();
@@ -100,7 +130,18 @@ export function useGhareebTimedRecitation(props: Props) {
       if(!pageReferencesMatch(parsed.verseNumbers,refs)) throw new Error('تعذّر التحقق من حدود آيات هذه الصفحة؛ اختر صفحة أخرى أو أعد تحميل بيانات المصحف.');
       if(!refs.length) throw new Error('لا توجد آيات قابلة للتلاوة في هذه الصفحة.');
       // Snapshot exactly the indices PageView is using, not dictionary order.
-      const saved=readTimedCheckpoint(checkpoint,snapshot.page.pageNumber,snapshot.reciterId);
+      let saved=readTimedCheckpoint(checkpoint,snapshot.page.pageNumber,snapshot.reciterId);
+      if(selection){
+        const idx=snapshot.words.findIndex(w=>w.uniqueKey===selection.wordKey&&w.pageNumber===snapshot.page!.pageNumber);
+        const chosen=snapshot.words[idx];
+        if(!chosen)throw new Error('اختر كلمة من الصفحة الحالية.');
+        const ref=refs.find(r=>r.surah===chosen.surahNumber&&r.ayah===chosen.verseNumber);
+        if(!ref)throw new Error('تعذر التحقق من آية الكلمة المختارة.');
+        const windows=buildMeaningWindows(ref,verseText.get(ayahKey(ref))??[],timingMap[ayahKey(ref)]??[],snapshot.words);
+        const first=windows.find(w=>w.index===idx);
+        if(selection.kind==='word'&&!first)throw new Error('لا يوجد توقيت موثوق للكلمة المختارة. يمكنك إعادة الآية كاملة.');
+        saved={page:snapshot.page.pageNumber,reciterId:snapshot.reciterId,surah:ref.surah,ayah:ref.ayah,startMs:selection.kind==='word'?first!.startMs:0};
+      }
       const savedIndex=saved?refs.findIndex(ref=>ref.surah===saved.surah&&ref.ayah===saved.ayah):-1;
       const displayed=snapshot.words.map((w,index)=>({w,index})).filter(({w})=>w.pageNumber===snapshot.page!.pageNumber);
       const words=snapshot.words.map(w=>w.pageNumber===snapshot.page!.pageNumber?w:{...w,surahNumber:-1});
@@ -121,12 +162,19 @@ export function useGhareebTimedRecitation(props: Props) {
         if(!isCurrent()){if(objectUrl)URL.revokeObjectURL(objectUrl);return;}
         audio.src=resolved.url;audio.playbackRate=latest.current.rate;
         const resumeMs=savedIndex>=0&&saved?.surah===ref.surah&&saved?.ayah===ref.ayah&&windows.some(w=>w.startMs===saved.startMs)?saved.startMs:0;
-        if(resumeMs>0){try{audio.currentTime=resumeMs/1000;}catch{/* start at ayah boundary */}}
+        if(resumeMs>0)await seekToVerifiedTime(audio,resumeMs,signal);
+        if(!isCurrent())return;
+        const targetBase={page:snapshot.page!.pageNumber,reciterId:snapshot.reciterId,surah:ref.surah,ayah:ref.ayah};
+        const rememberWord=(index:number)=>{
+          const start=windows.find(w=>w.index===index)?.startMs;
+          if(start===undefined)return;
+          lastWordRef.current={...targetBase,startMs:start};setCanReplayWord(true);saveCheckpoint(start);
+        };
+        const rememberAyah=()=>{lastAyahRef.current={...targetBase,startMs:0};setCanReplayAyah(true);};
         saveCheckpoint(resumeMs);
         // Listeners are attached before play to catch very short files and errors.
         await new Promise<void>((resolve,reject)=>{
           let frame=0,done=false,cursor=0,lastMeaning=-1;
-          let replay: ((kind:'word'|'ayah')=>boolean)|null=null;
           const points=buildMeaningPausePoints(windows);
           const repeated=new Set<number>();
           while(cursor<points.length&&points[cursor].endMs<=resumeMs)cursor++;
@@ -134,7 +182,6 @@ export function useGhareebTimedRecitation(props: Props) {
           const finish=(err?:Error)=>{
             if(done)return;done=true;cancelAnimationFrame(frame);
             ownedHold?.cancel();
-            if(replayRef.current===replay){replayRef.current=null;setCanReplayWord(false);}
             audio.removeEventListener('ended',onEnd);audio.removeEventListener('error',onError);
             signal.removeEventListener('abort',onAbort);
             if(err)reject(err);else resolve();
@@ -145,9 +192,7 @@ export function useGhareebTimedRecitation(props: Props) {
               if(tryHold())return;
               const actual=meaningIndexAt(windows,audio.currentTime*1000,0);
               if(actual>=0&&actual!==lastMeaning){
-                lastMeaning=actual;setCanReplayWord(true);
-                const start=windows.find(w=>w.index===actual)?.startMs;
-                if(start!==undefined)saveCheckpoint(start);
+                lastMeaning=actual;rememberWord(actual);
               }
               const shifted=meaningIndexAt(windows,audio.currentTime*1000-normalizeMeaningOffset(latest.current.meaningOffsetMs));
               setRecalling(latest.current.studyMode==='recall');
@@ -159,9 +204,7 @@ export function useGhareebTimedRecitation(props: Props) {
             if(done||!isCurrent()||ownedHold)return;
             cancelAnimationFrame(frame);
             // Hold the exact visible meaning after the word/phrase has finished.
-            audio.pause();setMeaning(index);setStatus('holding');setCanReplayWord(true);lastMeaning=index;
-            const first=windows.find(w=>w.index===index);
-            if(first)saveCheckpoint(first.startMs);
+            audio.pause();setMeaning(index);setStatus('holding');lastMeaning=index;rememberWord(index);
             let timer:ReturnType<typeof setTimeout>|undefined;
             let ticker:ReturnType<typeof setInterval>|undefined;
             let recallPhase=quiz;
@@ -234,23 +277,11 @@ export function useGhareebTimedRecitation(props: Props) {
             if(!isCurrent()||done||ownedHold)return;
             if(!tryHold())finish();
           };
-          replay=(kind)=>{
-            if(!isCurrent()||done)return false;
-            const wordStart=kind==='word'?windows.find(w=>w.index===lastMeaning)?.startMs:0;
-            if(wordStart===undefined)return false;
-            cancelAnimationFrame(frame);ownedHold?.cancel();setRecalling(false);
-            try{audio.pause();audio.currentTime=wordStart/1000;}catch{return false;}
-            cursor=points.findIndex(p=>p.endMs>wordStart);if(cursor<0)cursor=points.length;
-            lastMeaning=-1;saveCheckpoint(wordStart);
-            audio.play().then(()=>{if(isCurrent()&&!done){setStatus('playing');sample();}}).catch(()=>finish(new Error('تعذر إعادة التلاوة')));
-            return true;
-          };
-          replayRef.current=replay;
           const onError=()=>finish(new Error('تعذر تشغيل التلاوة. تحقق من اتصال الإنترنت أو نزّل التسجيل المطابق من إدارة الصوت.'));
           const onAbort=()=>finish();
           signal.addEventListener('abort',onAbort,{once:true});
           audio.addEventListener('ended',onEnd); audio.addEventListener('error',onError,{once:true});
-          audio.play().then(()=>{if(!isCurrent()||done)return;setStatus('playing');sample();}).catch(()=>finish(new Error('تعذر بدء التلاوة. اضغط تشغيل مرة أخرى وتحقق من الاتصال.')));
+          audio.play().then(()=>{if(!isCurrent()||done)return;rememberAyah();setStatus('playing');sample();}).catch(()=>finish(new Error('تعذر بدء التلاوة. اضغط تشغيل مرة أخرى وتحقق من الاتصال.')));
         });
         if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}
       }
@@ -273,6 +304,13 @@ export function useGhareebTimedRecitation(props: Props) {
     try{await audio.play();if(runRef.current===run&&!run.signal.aborted)setStatus('playing');}
     catch{if(runRef.current===run){setError('تعذر متابعة التلاوة');setStatus('paused');}}
   },[]);
-  const repeat=useCallback((kind:'word'|'ayah')=>replayRef.current?.(kind)??false,[]);
-  return {status,error,activeRef,activeIndex,unmatched,holdSeconds,recalling,canReplayWord,repeat,start,pause,resume,stop};
+  const repeat=useCallback((kind:'word'|'ayah',wordKey?:string)=>{
+    const p=latest.current;
+    if(!p.enabled||!p.page)return false;
+    if(wordKey){void start(null,{kind,wordKey});return true;}
+    const target=readTimedCheckpoint(kind==='word'?lastWordRef.current:lastAyahRef.current,p.page.pageNumber,p.reciterId);
+    if(!target)return false;
+    void start(target);return true;
+  },[start]);
+  return {status,error,activeRef,activeIndex,unmatched,holdSeconds,recalling,canReplayWord,canReplayAyah,repeat,start,pause,resume,stop};
 }
