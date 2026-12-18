@@ -1,0 +1,92 @@
+name: Build Quran Fluent Reader Android standalone
+on:
+  push:
+    branches:
+      - apk-ghareeb-20261218-1024
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VITE_OTA_BUNDLE_VERSION: "2026.12.18.1024"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)
+          test -x "$SDKMANAGER"
+          (set +o pipefail; yes | "$SDKMANAGER" --licenses >/dev/null)
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - run: npm ci
+      - name: Run all relevant regression tests
+        run: npx vitest run src/utils/reviewSessionPlanning.test.ts src/utils/reviewPageTokens.test.ts src/utils/ghareebTimedMeaning.test.ts src/utils/ghareebSessionSafety.test.ts
+      - name: Build exact web bundle
+        run: |
+          npm run build
+          rm -f dist/updates/app.zip
+      - name: Check opening, meaning pauses and safe recovery
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qfr-smoke" --no-package-lock --no-audit --no-fund playwright@1.56.1
+          ln -s "$RUNNER_TEMP/qfr-smoke/node_modules/playwright" node_modules/playwright
+          "$RUNNER_TEMP/qfr-smoke/node_modules/.bin/playwright" install chromium
+          node scripts/smoke-startup.mjs
+      - name: Sync native application
+        run: |
+          npx cap sync android
+          grep -q NoorSpeechPlugin android/app/src/main/java/app/lovable/p9444b7b6261c4f408a4fa03f717ae338/MainActivity.java
+      - name: Build release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+      - name: Sign standalone APK with an ephemeral release key
+        run: |
+          set -eu
+          mkdir -p release-output
+          export QFR_KS_PASS=$(openssl rand -hex 24)
+          echo "::add-mask::$QFR_KS_PASS"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/qfr-release.jks" -storetype PKCS12 -storepass:env QFR_KS_PASS -keypass:env QFR_KS_PASS -alias qfr -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Quran Fluent Reader Standalone"
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/qfr-aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/qfr-release.jks" --ks-key-alias qfr --ks-pass env:QFR_KS_PASS --key-pass env:QFR_KS_PASS --out release-output/quran-fluent-reader-2026.12.18.1024.apk "$RUNNER_TEMP/qfr-aligned.apk"
+          rm -f "$RUNNER_TEMP/qfr-release.jks" "$RUNNER_TEMP/qfr-aligned.apk"
+          rm -f release-output/*.idsig
+      - name: Verify APK signature, package, bundle and alignment
+        run: |
+          set -eu
+          APK=release-output/quran-fluent-reader-2026.12.18.1024.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/zipalign" -c -P 16 4 "$APK"
+          "$BT/aapt" dump badging "$APK" > badging.txt
+          grep -F "package: name='app.lovable.p9444b7b6261c4f408a4fa03f717ae338.ghareeb20261218replay' versionCode='2026121803' versionName='2026.12.18.1024'" badging.txt
+          grep -F "application-label:'Quran Fluent Reader (Replay)'" badging.txt
+          grep -q 'launchable-activity:' badging.txt
+          if grep -q 'application-debuggable' badging.txt; then echo "Unexpected debuggable APK"; exit 1; fi
+          unzip -tq "$APK"
+          unzip -p "$APK" assets/public/index.html | grep -q 'id="qfr-boot"'
+          unzip -p "$APK" assets/public/updates/ota-manifest.json | grep -F '2026.12.18.1024'
+          unzip -l "$APK" > apk-contents.txt
+          grep -F 'assets/public/data/ghareeb-word-timings/Husary_64kbps.json' apk-contents.txt
+          grep -F 'assets/public/data/quran-tanzil.txt' apk-contents.txt
+          (cd release-output && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quran-fluent-reader-2026.12.18.1024
+          path: release-output/
+          if-no-files-found: error
+      - name: Publish verified standalone APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create android-2026.12.18.1024 release-output/* --target "$GITHUB_SHA" --prerelease --title "Quran Fluent Reader Android 2026.12.18.1024" --notes "Signed standalone APK with fixed exact word and ayah replay, persistent revealed-meaning colors, recommended Ghareeb defaults, screen focus and updated playback controls. Separate Android package; preserves existing installation but does not transfer its data. Signed with a temporary release key; no in-place replacement of differently signed apps. Web regression tests and APK signature verified. No on-device installation test."
