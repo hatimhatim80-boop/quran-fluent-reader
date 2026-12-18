@@ -1,0 +1,29 @@
+name: Import licensed ghareeb word timings
+on:
+  push:
+    branches: [ghareeb-timed-recitation-20261218]
+    paths:
+      - scripts/import-ghareeb-timings.py
+      - .github/workflows/import-ghareeb-timings.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import matching word timestamps from upstream
+        run: python scripts/import-ghareeb-timings.py
+      - name: Verify audio source responds
+        run: |
+          for reciter in Husary_64kbps Alafasy_128kbps Minshawy_Murattal_128kbps; do
+            curl -fLsS --retry 2 --max-time 45 --range 0-4095 "https://everyayah.com/data/$reciter/001001.mp3" -o "/tmp/$reciter.mp3"
+            python -c 'import sys; b=open(sys.argv[1],"rb").read(); assert len(b)>100 and (b[:3]==b"ID3" or (b[0]==255 and b[1]&224==224))' "/tmp/$reciter.mp3"
+          done
+      - name: Save imported timings
+        run: |
+          git config user.name github-actions
+          git config user.email actions@github.com
+          git add public/data/ghareeb-word-timings
+          git commit -m "Import licensed exact EveryAyah word timing data"
+          git push
