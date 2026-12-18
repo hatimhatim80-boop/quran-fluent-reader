@@ -465,7 +465,7 @@ export function PageView({
                   word={info.word}
                   index={sequentialIndex}
                   isHighlighted={isHighlighted}
-                  forceOpen={meaningEnabled && isPlaying && isHighlighted}
+                  forceOpen={meaningEnabled && isPlaying && isHighlighted && info.phraseStart}
                   onSelect={onWordClick}
                   containerRef={containerRef}
                   dataAssemblyId={assemblyId}
