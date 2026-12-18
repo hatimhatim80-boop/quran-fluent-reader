@@ -123,3 +123,25 @@ describe('manual Ghareeb repetition',()=>{
     expect(findReplayWordSpan(windows,0)).toBeNull();
   });
 });
+
+import { advanceTimedMeaningPause } from './ghareebTimedMeaning';
+import { buildFlatTokens, matchGhareebToTokens } from './canonicalMatch';
+describe('final recording boundary and cross-line Quranic phrases',()=>{
+  const points=[{index:1,endMs:1000},{index:2,endMs:2000}];
+  it('never cuts the final word before audio ended, even after a delayed frame',()=>{
+    expect(advanceTimedMeaningPause(points,0,2200,true,2000,false)).toEqual({cursor:1,point:null});
+    expect(advanceTimedMeaningPause(points,1,2400,true,2000,false)).toEqual({cursor:1,point:null});
+    expect(advanceTimedMeaningPause(points,1,2800,true,2000,true)).toEqual({cursor:2,point:points[1]});
+  });
+  it('keeps the final meaning after skipped frames and does not repeat it',()=>{
+    expect(advanceTimedMeaningPause(points,0,2800,true,2000,true)).toEqual({cursor:2,point:points[1]});
+    expect(advanceTimedMeaningPause(points,2,2800,true,2000,true)).toEqual({cursor:2,point:null});
+    expect(advanceTimedMeaningPause(points,0,2800,false,2000,true)).toEqual({cursor:2,point:null});
+  });
+  it('retains both exact Mushaf tokens across a line but never across an ayah',()=>{
+    const entry={...word('بأيام الله',5,14),surahName:'إبراهيم'};
+    const match=(lines:string[])=>matchGhareebToTokens(buildFlatTokens(lines,()=>false,()=>false),[entry],lines.map(()=> 'إبراهيم'));
+    expect(match(['بِأَيَّامِ ','ٱللَّهِ ٥'])[0].matchedTokens.map(t=>t.token)).toEqual(['بِأَيَّامِ','ٱللَّهِ']);
+    expect(match(['بِأَيَّامِ ٤','ٱللَّهِ ٥'])).toEqual([]);
+  });
+});

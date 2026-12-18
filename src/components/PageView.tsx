@@ -188,7 +188,7 @@ export function PageView({
   }, [flatTokens, matchingWords, surahContextByLine, highlightedWordKey]);
 
   const renderedWords = useMemo((): GhareebWord[] => {
-    return matchResults.map((m, idx) => ({ ...m.word, order: idx }));
+    return matchResults.map((m, idx) => ({ ...m.word, wordText: m.matchedTokens.map(t => t.token).join(' ') || m.word.wordText, order: idx }));
   }, [matchResults]);
 
   // Notify parent when rendered words change

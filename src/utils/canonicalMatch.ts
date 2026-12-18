@@ -445,8 +445,8 @@ export function matchGhareebToTokens(
 
         while (pos < flatTokens.length && phraseWordIdx < entry.canonicalWords.length) {
           const ft = flatTokens[pos];
-          if (ft.isSpace) { pos++; continue; }
-          if (ft.isVerseNumber) { pos++; continue; }
+          if (ft.isSpace || !ft.token) { pos++; continue; }
+          if (ft.isVerseNumber) break;
           if (usedTokenPositions.has(pos)) break;
 
           const tokenCan = ft.canonical;

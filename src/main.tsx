@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { Capacitor } from "@capacitor/core";
+import "@fontsource/amiri-quran/400.css";
 import "./index.css";
 
 async function removeNativeServiceWorkers() {

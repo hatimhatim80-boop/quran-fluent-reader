@@ -143,3 +143,18 @@ export function findReplayWordSpan(windows:readonly MeaningWindow[],startMs:numb
   for(let i=pos+1;i<windows.length&&windows[i].index===first.index;i++)endMs=Math.max(endMs,windows[i].endMs);
   return {index:first.index,startMs:first.startMs,endMs};
 }
+
+/** Preserve the last spoken word until the recording itself ends, even if
+ * a suspended WebView skipped one or more earlier meaning boundaries. */
+export function advanceTimedMeaningPause(points:readonly MeaningPausePoint[],cursor:number,timeMs:number,enabled:boolean,finalWordEnd:number,ended:boolean) {
+  if (ended && finalWordEnd >= 0) {
+    const finalIndex=points.findIndex((p,i)=>i>=cursor&&p.endMs===finalWordEnd);
+    if(finalIndex>=0)return {cursor:finalIndex+1,point:enabled?points[finalIndex]:null};
+  }
+  if (!ended && finalWordEnd >= 0) {
+    // Consume earlier boundaries normally, but never consume the final one.
+    const finalIndex=points.findIndex((p,i)=>i>=cursor&&p.endMs===finalWordEnd);
+    if(finalIndex>=0)return advanceMeaningPause(points.slice(0,finalIndex),cursor,timeMs,enabled?1:0);
+  }
+  return advanceMeaningPause(points,cursor,timeMs,enabled?1:0);
+}

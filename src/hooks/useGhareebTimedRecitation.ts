@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GhareebWord, QuranPage } from '@/types/quran';
 import { getPageAyahRefs, type AyahRef } from '@/utils/pageAyahRefs';
 import { tokenizeReviewPage, pageReferencesMatch } from '@/utils/reviewPageTokens';
-import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, buildMeaningPausePoints, advanceMeaningPause, normalizeMeaningPauseSeconds, smartMeaningSeconds, normalizeMeaningOffset, readTimedCheckpoint, normalizeRepeatCount, findReplayWordSpan, type TimedReadingCheckpoint, type GhareebStudyMode, type TimingMap } from '@/utils/ghareebTimedMeaning';
+import { ayahKey, buildMeaningWindows, meaningIndexAt, parseTanzilAyahWords, buildMeaningPausePoints, advanceTimedMeaningPause, normalizeMeaningPauseSeconds, smartMeaningSeconds, normalizeMeaningOffset, readTimedCheckpoint, normalizeRepeatCount, findReplayWordSpan, type TimedReadingCheckpoint, type GhareebStudyMode, type TimingMap } from '@/utils/ghareebTimedMeaning';
 import { getData } from '@/services/dataSource';
 import { resolvePlayableUrl, stopAudio, TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 
@@ -293,10 +293,7 @@ export function useGhareebTimedRecitation(props: Props) {
             // During the intermediate explicit renditions, keep the recitation flowing.
             // The final rendition uses the configured reading/recall pause.
             const enabled=!interim()&&(base>0||config.smartPause||config.studyMode!=='listen');
-            const nextPoint=points[cursor];
-            if(nextPoint&&isFinalBoundary(nextPoint.endMs)&&!audio.ended)return false;
-            const timeMs=audio.ended&&nextPoint&&isFinalBoundary(nextPoint.endMs)?nextPoint.endMs:audio.currentTime*1000;
-            const result=advanceMeaningPause(points,cursor,timeMs,enabled?1:0);
+            const result=advanceTimedMeaningPause(points,cursor,audio.currentTime*1000,enabled,finalWordEnd,audio.ended);
             cursor=result.cursor;
             if(!result.point)return false;
             if(config.studyMode==='review'&&!config.needsReview(result.point.index))return false;
