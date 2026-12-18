@@ -1,0 +1,21 @@
+{
+  "source": "Collin Fair — quran-align, release 2016-11-24",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "source_url": "https://github.com/cpfair/quran-align/releases/tag/release-2016-11-24",
+  "archive_sha256": "5eeb045d8a7895208c94d2d7ec243567f8f550728835411527c4ffa1e789c9b7",
+  "reciters": {
+    "Husary_64kbps": {
+      "verses_with_timings": 6236,
+      "data_sha256": "cbc03bfe037c0a9fc28c736d04cf4d30c7d2649497665a479d4f242b4254b106"
+    },
+    "Alafasy_128kbps": {
+      "verses_with_timings": 6236,
+      "data_sha256": "3d18b1b5ba47b5faa8642369ef954fdd51e7e0d807c62c127f4540c16eace031"
+    },
+    "Minshawy_Murattal_128kbps": {
+      "verses_with_timings": 6236,
+      "data_sha256": "8fe9bd9e947aa63c05c94be8744a3bacb29444511b2d1dd5835b97c796ec0051"
+    }
+  }
+}
