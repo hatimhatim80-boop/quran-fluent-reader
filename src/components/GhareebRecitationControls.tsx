@@ -1,26 +1,27 @@
 import { Headphones, Pause, Play, Square, Timer, Repeat2 } from 'lucide-react';
 import { TIMED_GHAREEB_RECITERS } from '@/services/quranAudio';
 import type { TimedStatus } from '@/hooks/useGhareebTimedRecitation';
-import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds, normalizeStudyMode, normalizeMeaningOffset, normalizeRepeatCount, normalizeAutoRepeatCount, REPEAT_COUNTS, type GhareebStudyMode } from '@/utils/ghareebTimedMeaning';
+import { MEANING_PAUSE_SECONDS, normalizeMeaningPauseSeconds, normalizeStudyMode, normalizeMeaningOffset, normalizeRepeatCount, normalizeAutoRepeatCount, normalizeWordRepeatGap, WORD_REPEAT_GAP_SECONDS, REPEAT_COUNTS, type GhareebStudyMode } from '@/utils/ghareebTimedMeaning';
 import type { AyahRef } from '@/utils/pageAyahRefs';
 
-export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number; focusOnPlay:boolean; smartPause:boolean; studyMode:GhareebStudyMode; meaningOffsetMs:number; masteryColors:boolean; seenColors:boolean; keepAwake:boolean; continuePages:boolean; wordRepeatCount:number; ayahRepeatCount:number; autoWordRepeatCount?:number };
+export type TimedPreferences = { enabled: boolean; reciterId: string; rate: number; meaningPauseSeconds: number; focusOnPlay:boolean; smartPause:boolean; studyMode:GhareebStudyMode; meaningOffsetMs:number; masteryColors:boolean; seenColors:boolean; keepAwake:boolean; continuePages:boolean; wordRepeatCount:number; ayahRepeatCount:number; autoWordRepeatCount?:number; wordRepeatGapSeconds?:number };
 const RATES = [0.75, 1, 1.25];
 export function readTimedPreferences(raw: unknown, session=false): TimedPreferences {
   const obj = raw && typeof raw === 'object' ? raw as Partial<TimedPreferences> : {};
   return {enabled: obj.enabled !== false,
     reciterId: TIMED_GHAREEB_RECITERS.some(r => r.id === obj.reciterId) ? obj.reciterId! : 'timed-husary',
     rate: RATES.includes(obj.rate ?? 1) ? obj.rate ?? 1 : 1,
-    meaningPauseSeconds:obj.meaningPauseSeconds===undefined?3:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds),focusOnPlay:obj.focusOnPlay!==false,smartPause:obj.smartPause===undefined?obj.meaningPauseSeconds!==0:obj.smartPause===true,studyMode:normalizeStudyMode(obj.studyMode),meaningOffsetMs:normalizeMeaningOffset(obj.meaningOffsetMs),masteryColors:obj.masteryColors===true,seenColors:obj.seenColors!==false,keepAwake:obj.keepAwake!==false,continuePages:typeof obj.continuePages==='boolean'?obj.continuePages:session,wordRepeatCount:normalizeRepeatCount(obj.wordRepeatCount),ayahRepeatCount:normalizeRepeatCount(obj.ayahRepeatCount),autoWordRepeatCount:normalizeAutoRepeatCount(obj.autoWordRepeatCount)};
+    meaningPauseSeconds:obj.meaningPauseSeconds===undefined?3:normalizeMeaningPauseSeconds(obj.meaningPauseSeconds),focusOnPlay:obj.focusOnPlay!==false,smartPause:obj.smartPause===undefined?obj.meaningPauseSeconds!==0:obj.smartPause===true,studyMode:normalizeStudyMode(obj.studyMode),meaningOffsetMs:normalizeMeaningOffset(obj.meaningOffsetMs),masteryColors:obj.masteryColors===true,seenColors:obj.seenColors!==false,keepAwake:obj.keepAwake!==false,continuePages:typeof obj.continuePages==='boolean'?obj.continuePages:session,wordRepeatCount:normalizeRepeatCount(obj.wordRepeatCount),ayahRepeatCount:normalizeRepeatCount(obj.ayahRepeatCount),autoWordRepeatCount:normalizeAutoRepeatCount(obj.autoWordRepeatCount),wordRepeatGapSeconds:normalizeWordRepeatGap(obj.wordRepeatGapSeconds)};
 }
 type Props = {
   prefs: TimedPreferences; onChange: (patch: Partial<TimedPreferences>) => void;
   holdSeconds?: number;
+  repeatGapActive?:boolean;
   recalling?:boolean;
   status: TimedStatus; error: string; unmatched: number; activeRef: AyahRef | null;
   externalPlayback?: boolean; ready: boolean; onPlayPause: () => void; onStop: () => void;
 };
-export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=0, recalling=false, error, unmatched, activeRef, ready, onPlayPause, onStop, externalPlayback=false}: Props) {
+export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=0, repeatGapActive=false, recalling=false, error, unmatched, activeRef, ready, onPlayPause, onStop, externalPlayback=false}: Props) {
   const running = status === 'playing';
   const loading = status === 'loading';
   return (
@@ -78,11 +79,17 @@ export function GhareebRecitationControls({prefs, onChange, status, holdSeconds=
               {REPEAT_COUNTS.map(n=><option key={n} value={n}>{n===1?'بدون تكرار':n===2?'مرتان':n<=10?`${n} مرات`:`${n} مرة`}</option>)}
             </select>
           </label>
-          <p className="text-[10px] text-muted-foreground">تُعاد كلمة الغريب أو عبارتها بالتوقيت الموثوق قبل الانتقال، ثم تظهر وقفة المعنى مرة واحدة.</p>
-          <p className={`text-xs ${status==='holding'?'text-primary font-bold':'text-muted-foreground'}`} role="status" data-ghareeb-timed-status={status}>
+          <label className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-2 py-1">
+            <span className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground"><Timer className="h-4 w-4 shrink-0 text-primary"/> الفاصل بين تكرارات الكلمة</span>
+            <select aria-label="الفاصل بين تكرارات الكلمة" value={normalizeWordRepeatGap(prefs.wordRepeatGapSeconds)} onChange={e=>onChange({wordRepeatGapSeconds:normalizeWordRepeatGap(Number(e.target.value))})} className="min-h-[44px] max-w-[55%] rounded-lg border border-border bg-background px-2 text-sm text-foreground">
+              {WORD_REPEAT_GAP_SECONDS.map(n=><option key={n} value={n}>{n===0?'بدون فاصل':n===0.5?'نصف ثانية':n===1?'ثانية واحدة':n===1.5?'ثانية ونصف':n===2?'ثانيتان':`${n} ثوانٍ`}</option>)}
+            </select>
+          </label>
+          <p className="text-[10px] text-muted-foreground">الفاصل بين النطق والإعادة، في التكرار التلقائي واليدوي للكلمة. وقفة المعنى مستقلة.</p>
+          <p className={`text-xs ${status==='holding'?'text-primary font-bold':'text-muted-foreground'}`} role="status" data-ghareeb-timed-status={status} data-repeat-gap={repeatGapActive?"true":undefined}>
             {status==='holding'&&(recalling?`تذكّر المعنى (${holdSeconds} ث) · سيظهر تلقائيًا.`:`وقفة لقراءة المعنى (${holdSeconds} ث) · متابعة تلقائية.`)}
 
-            {status==='holding'?'':loading ? 'جارٍ تجهيز التلاوة...' : running ? 'تظهر المعاني مع نطق الكلمات' : status === 'paused' ? 'التلاوة متوقفة مؤقتًا' : status === 'complete' ? 'انتهت تلاوة الصفحة' : 'اضغط تشغيل لتظهر المعاني مع التلاوة.'}
+            {status==='holding'?'':loading ? (repeatGapActive?'وقفة بين تكرارات الكلمة…':'جارٍ تجهيز التلاوة...') : running ? 'تظهر المعاني مع نطق الكلمات' : status === 'paused' ? 'التلاوة متوقفة مؤقتًا' : status === 'complete' ? 'انتهت تلاوة الصفحة' : 'اضغط تشغيل لتظهر المعاني مع التلاوة.'}
             {activeRef && ` · الآية ${activeRef.ayah}`}
           </p>
           {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

@@ -143,12 +143,12 @@ try {
       set currentTime(value){if(value>0&&this.readyState===0)throw Error('seek attempted before metadata');this._time=value;if(value<this.duration&&this.ended)this.ended=false;}
       get currentTime(){return this._time||0;}
       get src(){return this._src;}
-      pause(){this.paused=true;clearInterval(this._timer);}
+      pause(){this.paused=true;this._pausedAt=performance.now();clearInterval(this._timer);}
       load(){}
       removeAttribute(name){if(name==='src')this.src='';}
       play(){
         clearInterval(this._timer);if(this.ended){this.currentTime=0;this.ended=false;}
-        this.paused=false;window.__timedAudio=this;window.__timedPlayCount++;window.__timedStarts.push({src:this.src,time:this.currentTime});
+        this.paused=false;window.__timedAudio=this;window.__timedPlayCount++;window.__timedStarts.push({src:this.src,time:this.currentTime,silence:performance.now()-(this._pausedAt??performance.now())});
         this._timer=setInterval(()=>{
           if(this.paused)return;
           this.currentTime=Math.min(this.duration,this.currentTime+0.08*this.playbackRate);
@@ -198,6 +198,7 @@ try {
   const wordRenditions=await timedPage.evaluate(n=>window.__timedStarts.slice(n),multiWord.n);
   assert.equal(wordRenditions.length,3,'exactly three renditions before final hold');
   for(const r of wordRenditions){assert.equal(r.src,multiWord.src);assert.ok(Math.abs(r.time-multiWord.ms/1000)<0.18);}
+  for(const r of wordRenditions.slice(1))assert.ok(r.silence>=950,'manual word gap is at least 1 second');
   const multiAyah=await timedPage.evaluate(()=>({n:window.__timedPlayCount,src:window.__timedAudio.src}));
   await timedPage.getByRole('button',{name:'إعادة الآية',exact:true}).click();
   await timedPage.waitForFunction(n=>window.__timedPlayCount>=n+2,multiAyah.n,{timeout:30000});
@@ -241,6 +242,8 @@ try {
   const automaticCount=timedPage.getByLabel('عدد مرات التكرار التلقائي للكلمة');
   assert.equal(await automaticCount.inputValue(),'0');
   await automaticCount.selectOption('3');
+  const gap=timedPage.getByLabel('الفاصل بين تكرارات الكلمة');
+  assert.equal(await gap.inputValue(),'1');await gap.selectOption('1.5');
   await timedPage.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
   const autoBefore=await timedPage.evaluate(()=>window.__timedPlayCount);
   await timedPage.getByRole('button',{name:'التلاوة من بداية الصفحة',exact:true}).click();
@@ -249,25 +252,29 @@ try {
   const repeats=autoPlayed.starts.slice(-2);
   assert.equal(repeats.length,2);
   assert.equal(repeats[0].src,repeats[1].src);
-  for(const r of repeats)assert.ok(Math.abs(r.time-autoPlayed.checkpoint.startMs/1000)<0.18);
+  for(const r of repeats){assert.ok(Math.abs(r.time-autoPlayed.checkpoint.startMs/1000)<0.18);assert.ok(r.silence>=1450,'automatic word gap is at least 1.5 seconds');}
   const srcStarts=autoPlayed.starts.filter(r=>r.src===repeats[0].src);
   assert.equal(srcStarts.length,3,'normal first rendition plus two automatic repeats');
   await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
   await timedPage.getByLabel('مدة التوقف عند المعنى').selectOption('0');
   await timedPage.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
   await timedPage.getByRole('button',{name:'التلاوة من بداية الصفحة',exact:true}).click();
-  await timedPage.locator('[data-repeat-progress="word"][data-repeat-current="3"][data-repeat-total="3"]').waitFor({timeout:30000});
+  await timedPage.locator('[data-repeat-gap="true"]').waitFor({timeout:30000});
+  const waitingCount=await timedPage.evaluate(()=>window.__timedPlayCount);
+  assert.equal(await timedPage.evaluate(()=>window.__timedAudio.paused),true);
+  await timedPage.waitForTimeout(150);
+  assert.equal(await timedPage.evaluate(()=>window.__timedPlayCount),waitingCount);
   await timedPage.getByRole('button',{name:'إيقاف التلاوة',exact:true}).click();
   const automaticStop=await timedPage.evaluate(()=>window.__timedPlayCount);
-  await timedPage.waitForTimeout(1200);
+  await timedPage.waitForTimeout(1800);
   assert.equal(await timedPage.evaluate(()=>window.__timedPlayCount),automaticStop);
   assert.equal(await timedPage.locator('[data-repeat-progress]').count(),0);
   await timedPage.getByLabel('مدة التوقف عند المعنى').selectOption('3');
   await timedPage.reload({waitUntil:'domcontentloaded'});
   await automaticCount.waitFor({timeout:60000});
-  assert.equal(await automaticCount.inputValue(),'3');
+  assert.equal(await automaticCount.inputValue(),'3');assert.equal(await gap.inputValue(),'1.5');
   await automaticCount.selectOption('0');
-  console.log('PASS: automatic word repetition, independent of meaning pause, finite count, safe stop and persistence');
+  console.log('PASS: automatic word repetition with configurable silence, independent of meaning pause, finite count, safe cancellation during gap and persistence');
   // Enable automatic focus and verify that not even a restore button remains.
   await timedPage.getByRole('button',{name:'أدوات القراءة',exact:true}).click();
   await timedPage.getByLabel('إخفاء الأزرار تلقائيًا عند القراءة').check();

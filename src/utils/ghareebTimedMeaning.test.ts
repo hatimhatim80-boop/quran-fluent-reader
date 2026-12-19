@@ -164,3 +164,34 @@ describe('automatic word repetition',()=>{
     expect(findReplaySpanAtPoint(windows,{index:1,endMs:400})).toBeNull();
   });
 });
+
+import {normalizeWordRepeatGap,waitWordRepeatGap} from './ghareebTimedMeaning';
+import {vi} from 'vitest';
+describe('word repetition silence',()=>{
+  it('uses one second by default, permits zero and half-second steps, rejects invalid values',()=>{
+    expect(normalizeWordRepeatGap(undefined)).toBe(1);
+    expect(normalizeWordRepeatGap(0)).toBe(0);
+    expect(normalizeWordRepeatGap(0.5)).toBe(0.5);
+    expect(normalizeWordRepeatGap(10)).toBe(10);
+    for(const invalid of [-1,11,0.1,'2',NaN,null])expect(normalizeWordRepeatGap(invalid)).toBe(1);
+  });
+  it('waits the exact chosen gap and cancels immediately on stop',async()=>{
+    vi.useFakeTimers();
+    try{
+      const run=new AbortController();
+      let done=false;
+      const pending=waitWordRepeatGap(1.5,run.signal).then(()=>{done=true;});
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(done).toBe(true);
+      const cancelled=new AbortController();
+      const stopped=expect(waitWordRepeatGap(2,cancelled.signal)).rejects.toThrow();
+      cancelled.abort();
+      await stopped;
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(waitWordRepeatGap(0,run.signal)).resolves.toBeUndefined();
+    }finally{vi.useRealTimers();}
+  });
+});

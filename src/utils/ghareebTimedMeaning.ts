@@ -178,3 +178,20 @@ export function findReplaySpanAtPoint(windows:readonly MeaningWindow[],point:Mea
   while(start>0&&windows[start-1].index===point.index)start--;
   return {index:point.index,startMs:windows[start].startMs,endMs:point.endMs};
 }
+
+export const WORD_REPEAT_GAP_SECONDS=[0,0.5,1,1.5,2,3,4,5,6,7,8,9,10] as const;
+export function normalizeWordRepeatGap(value:unknown):number {
+  return typeof value==='number'&&WORD_REPEAT_GAP_SECONDS.some(n=>n===value)?value:1;
+}
+/** Silence between audible word renditions; abort immediately when reading stops. */
+export function waitWordRepeatGap(seconds:unknown,signal:AbortSignal):Promise<void> {
+  if(signal.aborted)return Promise.reject(new Error('تم إلغاء التكرار'));
+  const ms=normalizeWordRepeatGap(seconds)*1000;
+  if(!ms)return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    const cleanup=()=>{clearTimeout(timer);signal.removeEventListener('abort',abort);};
+    const abort=()=>{cleanup();reject(new Error('تم إلغاء التكرار'));};
+    const timer=setTimeout(()=>{cleanup();resolve();},ms);
+    signal.addEventListener('abort',abort,{once:true});
+  });
+}

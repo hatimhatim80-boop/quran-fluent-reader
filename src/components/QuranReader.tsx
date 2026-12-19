@@ -241,7 +241,7 @@ export function QuranReader() {
   };
   const timed = useGhareebTimedRecitation({
     enabled: timedReady, page: pageData, words: renderedWords,
-    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate, meaningPauseSeconds:timedPrefs.meaningPauseSeconds, autoWordRepeatCount:timedPrefs.autoWordRepeatCount, smartPause:timedPrefs.smartPause,studyMode:timedPrefs.studyMode,meaningOffsetMs:timedPrefs.meaningOffsetMs,
+    reciterId: timedPrefs.reciterId, rate: timedPrefs.rate, meaningPauseSeconds:timedPrefs.meaningPauseSeconds, autoWordRepeatCount:timedPrefs.autoWordRepeatCount, wordRepeatGapSeconds:timedPrefs.wordRepeatGapSeconds, smartPause:timedPrefs.smartPause,studyMode:timedPrefs.studyMode,meaningOffsetMs:timedPrefs.meaningOffsetMs,
     needsReview:index=>masteryByKey.get(renderedWords[index]?.uniqueKey)!=='mastered',
     onCheckpoint:saveCheckpoint,checkpointScope:checkpointKey,
     onMeaning: index => { if (index >= 0) setCurrentWordIndex(index); },
@@ -621,7 +621,7 @@ export function QuranReader() {
               saveTimedPrefs(patch);
             }}
             status={timed.status}
-            holdSeconds={timed.holdSeconds} recalling={timed.recalling}
+            holdSeconds={timed.holdSeconds} repeatGapActive={timed.repeatGapActive}
             recalling={timed.recalling}
             error={timed.error}
             unmatched={timed.unmatched}
@@ -658,7 +658,7 @@ export function QuranReader() {
                 ghareebWords={pageWords}
                 highlightedWordIndex={timedEnabled && timed.status !== 'idle' ? timed.activeIndex : currentWordIndex}
                 meaningEnabled={meaningActive}
-                isPlaying={timedEnabled ? timed.status === 'playing' || timed.status === 'paused' || timed.status === 'holding' : isPlaying}
+                isPlaying={timedEnabled ? timed.status === 'playing' || timed.status === 'paused' || timed.status === 'holding' || timed.repeatGapActive : isPlaying}
                 onWordClick={handleWordClick}
                 onRenderedWordsChange={handleRenderedWordsChange}
                 hidePageBadge={hideBars}
