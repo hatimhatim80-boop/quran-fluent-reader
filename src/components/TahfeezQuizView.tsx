@@ -394,12 +394,13 @@ export function TahfeezQuizView({
   }, [quizSource, storedItems, autoBlankMode, blankCount, ayahCount, page.pageNumber, allWordTokens, ayahGroups, waqfCombinedModes, waqfDisplayMode, forceBlankedKeys, forceAyahIds, forceAyahIndices, reviewMode, hiddenAyatCount, hiddenWordsCount, distributionMode, distributionSeed, hiddenWordsMode, hiddenWordsPercentage, percentageScope, wordSequenceMode, wordBlankPosition, quizScope, ayahEntityMeta]);
   const blankedKeys = blankingComputation.keys;
 
-  // Forced ayahs are used by the memorization SRS review. Highlight only
-  // the adjacent ayahs, not other verses or the selected ayah itself.
+  // Memorization SRS review highlights the ayahs adjacent to the selected
+  // ayah. This also applies when only words are hidden inside the ayah.
   const reviewContextKeys = useMemo(() => {
     const keys = new Set<string>();
     if (blankingComputation.generationPath !== 'forceAyahIds' &&
-        blankingComputation.generationPath !== 'forceAyahIndices') return keys;
+        blankingComputation.generationPath !== 'forceAyahIndices' &&
+        blankingComputation.generationPath !== 'forceBlankedKeys') return keys;
 
     const selectedIndices = new Set<number>();
     ayahGroups.forEach((group, index) => {
