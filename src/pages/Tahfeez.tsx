@@ -34,6 +34,7 @@ import { AutoPlayDebugPanel } from '@/components/AutoPlayDebugPanel';
 import { TahfeezFontSettings } from '@/components/TahfeezFontSettings';
 import { TahfeezAutoQuizSettings } from '@/components/TahfeezAutoQuizSettings';
 import { TahfeezSRSPanel, extractPageWords, extractPageAyahGroups } from '@/components/TahfeezSRSPanel';
+import { getHiddenWordTokensForAyah } from '@/utils/tahfeezSrsWordBlanking';
 import { TahfeezSessionReviewSettings } from '@/components/TahfeezSessionReviewSettings';
 import { SessionFontSettings } from '@/components/SessionFontSettings';
 import { StableSessionTimer } from '@/components/StableSessionTimer';
@@ -123,6 +124,8 @@ export default function TahfeezPage() {
     hiddenWordsCount, setHiddenWordsCount,
     hiddenWordsMode,
     hiddenWordsPercentage, setHiddenWordsPercentage,
+    distributionSeed,
+    wordBlankPosition,
   } = useTahfeezStore();
 
   const speech = useSpeech();
@@ -2604,15 +2607,50 @@ export default function TahfeezPage() {
                   );
                 }
 
-                // Ayah-level: use stable ayah ID for precise binding
+                // Ayah-level cards must also respect the session's word-hiding mode.
+                // Previously this branch always forced the complete ayah, so changing
+                // "عدد الكلمات المخفية" had no visible effect in ayah review sessions.
                 const stableAyahId = typeof card.meta?.ayahStableId === 'string' ? String(card.meta.ayahStableId) : null;
                 const forcedAyahIndex = typeof card.meta?.ayahIndex === 'number' ? Number(card.meta.ayahIndex) : null;
-                let progressiveAyahKeys: Set<string> | null = null;
-                if (wordByWordCount !== null && forcedAyahIndex !== null) {
-                  const groups = extractPageAyahGroups(pgData.text, pg);
-                  const group = groups[forcedAyahIndex];
-                  if (group) progressiveAyahKeys = new Set(group.slice(0, wordByWordCount).map(t => t.key));
+                const ayahGroups = extractPageAyahGroups(pgData.text, pg);
+                const ayahGroup = forcedAyahIndex !== null ? ayahGroups[forcedAyahIndex] : undefined;
+                const useWordBlanks = reviewMode !== 'ayah' && !!ayahGroup;
+
+                if (useWordBlanks && ayahGroup) {
+                  const wordKeys = getHiddenWordTokensForAyah(ayahGroup, {
+                    hiddenWordsCount,
+                    hiddenWordsMode,
+                    hiddenWordsPercentage,
+                    wordBlankPosition,
+                    distributionSeed: distributionSeed + pg + (forcedAyahIndex ?? 0),
+                  }).map(token => token.key);
+                  const progressiveWordKeys = wordByWordCount !== null
+                    ? new Set(wordKeys.slice(0, wordByWordCount))
+                    : null;
+
+                  return (
+                    <TahfeezQuizView
+                      page={pgData}
+                      quizSource="auto"
+                      storedItems={[]}
+                      autoBlankMode="ayah-count"
+                      waqfCombinedModes={[]}
+                      blankCount={0}
+                      ayahCount={1}
+                      activeBlankKey={null}
+                      revealedKeys={progressiveWordKeys ?? (answerRevealed ? new Set(wordKeys) : new Set())}
+                      showAll={false}
+                      forceBlankedKeys={wordKeys}
+                    />
+                  );
                 }
+
+                // Ayah mode keeps the original whole-ayah behaviour.
+                let progressiveAyahKeys: Set<string> | null = null;
+                if (wordByWordCount !== null && ayahGroup) {
+                  progressiveAyahKeys = new Set(ayahGroup.slice(0, wordByWordCount).map(t => t.key));
+                }
+                const ayahFullyRevealed = wordByWordCount === null || !ayahGroup || wordByWordCount >= ayahGroup.length;
                 return (
                   <TahfeezQuizView
                     page={pgData}
@@ -2627,7 +2665,7 @@ export default function TahfeezPage() {
                     showAll={false}
                     forceAyahIds={stableAyahId ? [stableAyahId] : undefined}
                     forceAyahIndices={!stableAyahId && forcedAyahIndex !== null ? [forcedAyahIndex] : undefined}
-                    revealedAyahIds={answerRevealed && stableAyahId ? [stableAyahId] : undefined}
+                    revealedAyahIds={answerRevealed && stableAyahId && ayahFullyRevealed ? [stableAyahId] : undefined}
                   />
                 );
               }}
