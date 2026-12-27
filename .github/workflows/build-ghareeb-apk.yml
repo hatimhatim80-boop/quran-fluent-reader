@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      VITE_OTA_BUNDLE_VERSION: "2026.12.27.0800"
+      VITE_OTA_BUNDLE_VERSION: "2026.12.27.1025"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,35 +59,35 @@ jobs:
           keytool -genkeypair -keystore "$RUNNER_TEMP/qfr-release.jks" -storetype PKCS12 -storepass:env QFR_KS_PASS -keypass:env QFR_KS_PASS -alias qfr -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Quran Fluent Reader Standalone"
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/qfr-aligned.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/qfr-release.jks" --ks-key-alias qfr --ks-pass env:QFR_KS_PASS --key-pass env:QFR_KS_PASS --out release-output/quran-fluent-reader-2026.12.27.0800.apk "$RUNNER_TEMP/qfr-aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/qfr-release.jks" --ks-key-alias qfr --ks-pass env:QFR_KS_PASS --key-pass env:QFR_KS_PASS --out release-output/quran-fluent-reader-2026.12.27.1025.apk "$RUNNER_TEMP/qfr-aligned.apk"
           rm -f "$RUNNER_TEMP/qfr-release.jks" "$RUNNER_TEMP/qfr-aligned.apk"
           rm -f release-output/*.idsig
       - name: Verify APK signature, package, bundle and alignment
         run: |
           set -eu
-          APK=release-output/quran-fluent-reader-2026.12.27.0800.apk
+          APK=release-output/quran-fluent-reader-2026.12.27.1025.apk
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/zipalign" -c -P 16 4 "$APK"
           "$BT/aapt" dump badging "$APK" > badging.txt
-          grep -F "package: name='app.lovable.p9444b7b6261c4f408a4fa03f717ae338.ghareeb20261219gap' versionCode='2026122708' versionName='2026.12.27.0800'" badging.txt
+          grep -F "package: name='app.lovable.p9444b7b6261c4f408a4fa03f717ae338.ghareeb20261219gap' versionCode='2026122710' versionName='2026.12.27.1025'" badging.txt
           grep -F "application-label:'Quran Fluent Reader (Repeat Gap)'" badging.txt
           grep -q 'launchable-activity:' badging.txt
           if grep -q 'application-debuggable' badging.txt; then echo "Unexpected debuggable APK"; exit 1; fi
           unzip -tq "$APK"
           unzip -p "$APK" assets/public/index.html | grep -q 'id="qfr-boot"'
-          unzip -p "$APK" assets/public/updates/ota-manifest.json | grep -F '2026.12.27.0800'
+          unzip -p "$APK" assets/public/updates/ota-manifest.json | grep -F '2026.12.27.1025'
           unzip -l "$APK" > apk-contents.txt
           grep -F 'assets/public/data/ghareeb-word-timings/Husary_64kbps.json' apk-contents.txt
           grep -F 'assets/public/data/quran-tanzil.txt' apk-contents.txt
           (cd release-output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: quran-fluent-reader-2026.12.27.0800
+          name: quran-fluent-reader-2026.12.27.1025
           path: release-output/
           if-no-files-found: error
       - name: Publish verified standalone APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create android-2026.12.27.0800 release-output/* --target "$GITHUB_SHA" --prerelease --title "Quran Fluent Reader Android 2026.12.27.0800" --notes "Signed standalone APK with configurable silence between automatic and manual Ghareeb word repetitions, independent meaning pause, bundled Quran font and safe final-word playback. Separate Android package; preserves existing installation but does not transfer its data. Signed with a temporary release key; no in-place replacement of differently signed apps. Web regression tests and APK signature verified. No on-device installation test."
+          gh release create android-2026.12.27.1025 release-output/* --target "$GITHUB_SHA" --prerelease --title "Quran Fluent Reader Android 2026.12.27.1025" --notes "Signed standalone APK with configurable silence between automatic and manual Ghareeb word repetitions, independent meaning pause, bundled Quran font and safe final-word playback. Separate Android package; preserves existing installation but does not transfer its data. Signed with a temporary release key; no in-place replacement of differently signed apps. Web regression tests and APK signature verified. No on-device installation test."
