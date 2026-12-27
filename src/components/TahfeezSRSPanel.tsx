@@ -11,6 +11,7 @@ import { Plus, Download, Upload, Trash2, BookOpen, Type } from 'lucide-react';
 import { toast } from 'sonner';
 import { QuranPage } from '@/types/quran';
 import { normalizeArabic } from '@/utils/quranParser';
+import { getHiddenWordCountForAyah } from '@/utils/tahfeezSrsWordBlanking';
 
 import { tokenizeReviewPage, legacyFatihaGroupMatches, pageReferencesMatch } from '@/utils/reviewPageTokens';
 function formatArabicNumber(value: number): string { return new Intl.NumberFormat('ar-SA').format(value); }
@@ -29,6 +30,11 @@ interface TahfeezSRSPanelProps {
 export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, onNavigateToPage, renderPageWithBlanks, resumeSessionId }: TahfeezSRSPanelProps) {
   const showHiddenWordsPreview = useTahfeezStore((s) => s.showHiddenWordsPreview);
   const hiddenWordsCount = useTahfeezStore(s => s.hiddenWordsCount);
+  const reviewMode = useTahfeezStore(s => s.reviewMode);
+  const hiddenWordsMode = useTahfeezStore(s => s.hiddenWordsMode);
+  const hiddenWordsPercentage = useTahfeezStore(s => s.hiddenWordsPercentage);
+  const wordBlankPosition = useTahfeezStore(s => s.wordBlankPosition);
+  const distributionSeed = useTahfeezStore(s => s.distributionSeed);
   const { addCards, cards, exportData, importData } = useSRSStore();
   const [cardsReady, setCardsReady] = useState(useSRSStore.persist.hasHydrated());
   useEffect(() => {
@@ -184,11 +190,32 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
       const index = words.findIndex(word => word.key === card.contentKey);
       return index < 0 ? 0 : Math.min(Math.max(1, hiddenWordsCount), words.length - index);
     }
+
     const idx = typeof card.meta?.ayahIndex === 'number' ? Number(card.meta.ayahIndex) : -1;
     if (idx < 0) return 0;
     const groups = extractPageAyahGroups(pd.text, card.page);
-    return groups[idx]?.length ?? 0;
-  }, [allPages, hiddenWordsCount]);
+    const ayahGroup = groups[idx];
+    if (!ayahGroup) return 0;
+
+    // Ayah cards use the selected word count whenever the review mode is
+    // word-based (word or mixed); only ayah mode reveals the whole ayah.
+    if (reviewMode === 'ayah') return ayahGroup.length;
+    return getHiddenWordCountForAyah(ayahGroup, {
+      hiddenWordsCount,
+      hiddenWordsMode,
+      hiddenWordsPercentage,
+      wordBlankPosition,
+      distributionSeed: distributionSeed + card.page + idx,
+    });
+  }, [
+    allPages,
+    hiddenWordsCount,
+    reviewMode,
+    hiddenWordsMode,
+    hiddenWordsPercentage,
+    wordBlankPosition,
+    distributionSeed,
+  ]);
 
   /** Exact surah/ayah of the card — keeps recitation matched to the text. */
   const getCardAyahRef = useCallback(async (card: SRSCard): Promise<AyahRef | null> => {
