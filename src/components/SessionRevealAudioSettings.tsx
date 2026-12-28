@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import type { SessionRevealMode, SessionAudioMode } from '@/stores/reviewSessionStore';
+import type { SessionRevealMode, SessionAudioMode, SessionAnswerMethod } from '@/stores/reviewSessionStore';
 import { QuranAudioManager } from '@/components/QuranAudioManager';
 
 interface SessionRevealAudioSettingsProps {
@@ -10,6 +10,8 @@ interface SessionRevealAudioSettingsProps {
   onWordRevealInterval: (seconds: number) => void;
   audioMode: SessionAudioMode;
   onAudioMode: (mode: SessionAudioMode) => void;
+  answerMethod: SessionAnswerMethod;
+  onAnswerMethod: (method: SessionAnswerMethod) => void;
   reciterId: string;
   onReciterChange: (id: string) => void;
   /** Whether "the previous ayah" may come from the previous surah. */
@@ -27,6 +29,12 @@ const REVEAL_OPTIONS: { value: SessionRevealMode; label: string }[] = [
 
 const SPEEDS = [0.5, 1, 1.5, 2, 3];
 
+const ANSWER_METHOD_OPTIONS: { value: SessionAnswerMethod; label: string }[] = [
+  { value: 'both', label: 'التسميع أو الإظهار اليدوي' },
+  { value: 'recitation', label: 'التسميع الصوتي كإجابة' },
+  { value: 'manual', label: 'الإظهار اليدوي فقط' },
+];
+
 const AUDIO_OPTIONS: { value: SessionAudioMode; label: string }[] = [
   { value: 'none', label: 'بدون تشغيل تلقائي' },
   { value: 'previous', label: 'الآية السابقة' },
@@ -42,6 +50,8 @@ export function SessionRevealAudioSettings({
   onWordRevealInterval,
   audioMode,
   onAudioMode,
+  answerMethod,
+  onAnswerMethod,
   reciterId,
   onReciterChange,
   crossSurah,
@@ -50,6 +60,26 @@ export function SessionRevealAudioSettings({
 }: SessionRevealAudioSettingsProps) {
   return (
     <div className="space-y-3 font-arabic" dir="rtl" data-testid="session-reveal-audio-settings">
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted-foreground">طريقة الإجابة عن الآية المخفية</p>
+        <div className="flex flex-wrap gap-1.5">
+          {ANSWER_METHOD_OPTIONS.map(opt => (
+            <Button
+              key={opt.value}
+              size="sm"
+              variant={answerMethod === opt.value ? 'default' : 'outline'}
+              className="text-[11px] h-7 px-2.5 font-arabic"
+              onClick={() => onAnswerMethod(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+        <p className="text-[10px] text-muted-foreground/70">
+          في وضع التسميع يطابق التطبيق الكلمات المخفية بالترتيب ثم يكشف الإجابة تلقائيًا.
+        </p>
+      </div>
+
       <div className="space-y-1.5">
         <p className="text-xs text-muted-foreground">طريقة كشف الآية المخفية</p>
         <div className="flex flex-wrap gap-1.5">

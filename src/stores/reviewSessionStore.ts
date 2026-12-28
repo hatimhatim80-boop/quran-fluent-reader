@@ -46,6 +46,8 @@ export type ArchiveFilter = 'exclude' | 'include' | 'only';
 export type SessionRevealMode = 'smart' | 'wordByWordManual' | 'wordByWordAuto';
 /** Which recitation plays automatically when a hidden ayah appears. */
 export type SessionAudioMode = 'none' | 'previous' | 'current' | 'previous-then-current';
+/** How the student answers a hidden memorization card. */
+export type SessionAnswerMethod = 'manual' | 'recitation' | 'both';
 
 /** Per-session font settings (never shared between sessions) */
 export interface ReviewSessionFonts {
@@ -82,6 +84,8 @@ export interface ReviewSessionSettings {
   wordRevealInterval?: number;
   /** Recitation played automatically when a hidden ayah appears. */
   audioBeforeReveal?: SessionAudioMode;
+  /** How the student answers before the hidden text is revealed. */
+  answerMethod?: SessionAnswerMethod;
   /** Reciter id used by this session. */
   audioReciter?: string;
   /** Treat the last ayah of the previous surah as "the previous ayah". */
