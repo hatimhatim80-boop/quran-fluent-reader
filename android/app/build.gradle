@@ -8,8 +8,8 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Every CI build must be distinguishable from an older APK on the phone.
-        versionCode 2026122806
-        versionName "2026.12.28.0600"
+        versionCode 2026122807
+        versionName "2026.12.28.0715"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
