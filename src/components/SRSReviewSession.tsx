@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useSRSStore, SRSCard, SRSRating, RATING_OPTIONS, formatInterval, previewIntervals } from '@/stores/srsStore';
-import { useReviewSessionStore, SessionRevealMode, SessionAudioMode } from '@/stores/reviewSessionStore';
+import { useReviewSessionStore, SessionRevealMode, SessionAudioMode, SessionAnswerMethod } from '@/stores/reviewSessionStore';
 import { useSessionsStore } from '@/stores/sessionsStore';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -120,6 +120,7 @@ export function SRSReviewSession({
   const [revealMode, setRevealMode] = useState<SessionRevealMode>(() => initialRevealSettings?.revealMode ?? 'smart');
   const [wordRevealInterval, setWordRevealInterval] = useState<number>(() => initialRevealSettings?.wordRevealInterval ?? 1);
   const [audioMode, setAudioMode] = useState<SessionAudioMode>(() => initialRevealSettings?.audioBeforeReveal ?? 'none');
+  const [answerMethod, setAnswerMethod] = useState<SessionAnswerMethod>(() => initialRevealSettings?.answerMethod ?? 'both');
   const [reciterId, setReciterId] = useState<string>(() => initialRevealSettings?.audioReciter ?? DEFAULT_RECITER_ID);
   const [crossSurah, setCrossSurah] = useState<boolean>(() => initialRevealSettings?.audioPreviousCrossSurah ?? false);
   /** Reveal method used by the card on screen (changes apply from the next card
@@ -153,6 +154,11 @@ export function SRSReviewSession({
     setAudioMode(mode);
     if (sessionId) updateSessionSettings(sessionId, { audioBeforeReveal: mode });
   }, [sessionId, updateSessionSettings]);
+  const applyAnswerMethod = useCallback((method: SessionAnswerMethod) => {
+    setAnswerMethod(method);
+    if (sessionId) updateSessionSettings(sessionId, { answerMethod: method });
+  }, [sessionId, updateSessionSettings]);
+
 
   const applyReciter = useCallback((id: string) => {
     stopAudio();
@@ -370,6 +376,7 @@ export function SRSReviewSession({
     setActiveRevealMode(mode);
     setWordRevealInterval(s?.wordRevealInterval ?? 1);
     setAudioMode((s?.audioBeforeReveal as SessionAudioMode) ?? 'none');
+    setAnswerMethod((s?.answerMethod as SessionAnswerMethod) ?? 'both');
     setReciterId(s?.audioReciter ?? DEFAULT_RECITER_ID);
     setCrossSurah(s?.audioPreviousCrossSurah ?? false);
   }, [sessionId]);
@@ -395,6 +402,8 @@ export function SRSReviewSession({
     enabled: enableRevealModes && !answerRevealed,
     onComplete: handleRecitationComplete,
   });
+  const recitationAllowed = answerMethod === 'both' || answerMethod === 'recitation';
+  const showManualAnswer = answerMethod !== 'recitation' || !recitation.supported || Boolean(recitation.error);
 
   useEffect(() => {
     if (answerRevealed) void recitation.stop();
@@ -790,6 +799,8 @@ export function SRSReviewSession({
                   onWordRevealInterval={applyWordRevealInterval}
                   audioMode={audioMode}
                   onAudioMode={applyAudioMode}
+                  answerMethod={answerMethod}
+                  onAnswerMethod={applyAnswerMethod}
                   reciterId={reciterId}
                   onReciterChange={applyReciter}
                   crossSurah={crossSurah}
@@ -899,7 +910,7 @@ export function SRSReviewSession({
           {!answerRevealed ? (
 
             <div className="space-y-2">
-              {enableRevealModes && getCardRecitationWords && recitationWords.length > 0 && recitation.supported && (
+              {recitationAllowed && enableRevealModes && getCardRecitationWords && recitationWords.length > 0 && recitation.supported && (
                 <div className="space-y-1.5">
                   <Button
                     onClick={() => { void (recitation.isListening ? recitation.stop() : recitation.start()); }}
@@ -925,7 +936,7 @@ export function SRSReviewSession({
                   )}
                 </div>
               )}
-              <div className="flex gap-2">
+              {showManualAnswer && <div className="flex gap-2">
                 <Button onClick={handleRevealAnswer} className="flex-1 font-arabic text-base gap-2" size="lg">
                   <Eye className="w-5 h-5" />
                   إظهار الإجابة
@@ -934,7 +945,13 @@ export function SRSReviewSession({
                   <Ban className="w-4 h-4" />
                   {ghareebFocus?'تعليق البطاقة':'تعليق'}
                 </Button>
-              </div>
+              </div>}
+              {!showManualAnswer && (
+                <Button onClick={handleSuspendCard} variant="outline" size="lg" className="w-full font-arabic gap-1 text-destructive hover:bg-destructive/10">
+                  <Ban className="w-4 h-4" />
+                  {ghareebFocus?'تعليق البطاقة':'تعليق'}
+                </Button>
+              )}
               {!focusMode && availableAnswerModes.length > 1 && (
                 <div className="flex items-center justify-center gap-3 text-[10px] text-muted-foreground font-arabic">
                   <button onClick={switchAnswerMode} className="flex items-center gap-1 hover:text-foreground transition-colors">
