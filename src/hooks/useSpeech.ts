@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getSpeechProvider, type QuranSpeechRecognitionProvider, type RecognitionOptions } from '@/services/speechRecognition';
 
-export type SpeechProviderType = 'native' | 'none';
+export type SpeechProviderType = 'native' | 'web' | 'none';
 export type PermissionState = 'prompt' | 'granted' | 'denied' | 'unknown';
 
 export interface UseSpeechReturn {
@@ -53,7 +53,10 @@ export function useSpeech(): UseSpeechReturn {
     let permission = await provider.checkPermission();
     if (permission !== 'granted') permission = await provider.requestPermission();
     setPermissionState(permission);
-    if (permission !== 'granted') return false;
+    if (permission !== 'granted') {
+      setError('إذن الميكروفون غير ممنوح. اسمح باستخدام الميكروفون ثم أعد المحاولة.');
+      return false;
+    }
 
     setError(null);
     transcriptRef.current = '';
@@ -65,6 +68,7 @@ export function useSpeech(): UseSpeechReturn {
       onError: message => setError(message),
     }, options);
     setIsListening(started);
+    if (!started) setError('تعذّر تشغيل التعرف الصوتي. تحقق من الميكروفون ثم أعد المحاولة.');
     return started;
   }, []);
 
@@ -79,7 +83,7 @@ export function useSpeech(): UseSpeechReturn {
     transcript,
     transcriptRef,
     isListening,
-    isSupported: providerType === 'native',
+    isSupported: providerType !== 'none',
     permissionState,
     error,
     providerType,
