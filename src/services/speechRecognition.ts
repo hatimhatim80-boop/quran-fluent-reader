@@ -31,7 +31,7 @@ export interface RecognitionOptions {
 export interface LanguageCheck { lang: string; supported: boolean; substituted: boolean }
 
 export interface QuranSpeechRecognitionProvider {
-  readonly id: 'native' | 'none';
+  readonly id: 'native' | 'web' | 'none';
   readonly name: string;
   readonly networkRequirement: NetworkRequirement;
   isAvailable(): Promise<boolean>;
@@ -305,6 +305,142 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
   }
 }
 
+/**
+ * Browser fallback using the same Web Speech API flow as Study Noor.
+ * It keeps the native Android provider as the preferred path, but makes the
+ * recitation feature usable when the page is opened in Chrome or when the
+ * native plugin is unavailable.
+ */
+type BrowserSpeechRecognition = any;
+
+function getBrowserSpeechRecognition(): BrowserSpeechRecognition | null {
+  if (typeof window === 'undefined') return null;
+  const root = window as unknown as {
+    SpeechRecognition?: BrowserSpeechRecognition;
+    webkitSpeechRecognition?: BrowserSpeechRecognition;
+  };
+  return root.SpeechRecognition || root.webkitSpeechRecognition || null;
+}
+
+class WebSpeechProvider implements QuranSpeechRecognitionProvider {
+  readonly id = 'web' as const;
+  readonly name = 'التعرف الصوتي في المتصفح';
+  readonly networkRequirement: NetworkRequirement = 'required';
+
+  private callbacks: RecognitionCallbacks = {};
+  private recognition: BrowserSpeechRecognition | null = null;
+  private running = false;
+  private stopRequested = false;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async isAvailable() {
+    return !!getBrowserSpeechRecognition();
+  }
+
+  // Browsers do not expose a reliable microphone permission query here.
+  // The permission prompt is triggered by recognition.start().
+  async checkPermission(): Promise<PermissionResult> { return 'prompt'; }
+  async requestPermission(): Promise<PermissionResult> { return 'granted'; }
+  async resolveLanguage(preferred: string): Promise<LanguageCheck> {
+    const lang = preferred.toLowerCase().startsWith('ar') ? preferred : 'ar-SA';
+    return { lang, supported: true, substituted: lang !== preferred };
+  }
+
+  private scheduleRestart(language: string) {
+    if (!this.running || this.stopRequested || this.restartTimer) return;
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.running && !this.stopRequested) this.openRecognition(language);
+    }, 250);
+  }
+
+  private openRecognition(language: string) {
+    const SR = getBrowserSpeechRecognition();
+    if (!SR || !this.running || this.stopRequested) return;
+
+    try {
+      const rec: BrowserSpeechRecognition = new SR();
+      rec.lang = language.toLowerCase().startsWith('ar') ? language : 'ar-SA';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 3;
+
+      rec.onstart = () => this.callbacks.onStateChange?.('listening');
+      rec.onresult = (event: any) => {
+        const lastIndex = event?.results?.length - 1;
+        const result = lastIndex >= 0 ? event.results[lastIndex] : null;
+        if (!result) return;
+        const transcript = result[0]?.transcript || '';
+        if (transcript) this.callbacks.onPartialResult?.(transcript);
+      };
+      rec.onerror = (event: any) => {
+        const error = String(event?.error || 'unknown');
+        if (!this.running || this.stopRequested) return;
+        if (error === 'no-speech' || error === 'aborted') {
+          this.scheduleRestart(language);
+          return;
+        }
+        if (error === 'not-allowed' || error === 'service-not-allowed') {
+          this.running = false;
+          this.callbacks.onError?.('إذن الميكروفون مرفوض. اسمح بالميكروفون من إعدادات المتصفح أو التطبيق.');
+          this.callbacks.onStateChange?.('permissionDenied');
+          release(this);
+          return;
+        }
+        this.running = false;
+        this.callbacks.onError?.('خطأ في التعرف الصوتي: ' + error);
+        this.callbacks.onStateChange?.('error');
+        release(this);
+      };
+      rec.onend = () => {
+        if (this.recognition === rec) this.recognition = null;
+        if (this.running && !this.stopRequested) {
+          this.scheduleRestart(language);
+        } else {
+          release(this);
+          this.callbacks.onStateChange?.('completed');
+        }
+      };
+
+      this.recognition = rec;
+      rec.start();
+    } catch (error) {
+      this.recognition = null;
+      if (this.running && !this.stopRequested) {
+        this.callbacks.onError?.('تعذّر تشغيل التعرف الصوتي. أعد المحاولة.');
+      }
+      this.running = false;
+      release(this);
+    }
+  }
+
+  async startListening(language: string, callbacks: RecognitionCallbacks): Promise<boolean> {
+    const SR = getBrowserSpeechRecognition();
+    if (!SR || !acquire(this)) return false;
+    this.callbacks = callbacks;
+    this.running = true;
+    this.stopRequested = false;
+    this.openRecognition(language);
+    return !!this.recognition;
+  }
+
+  async stopListening() {
+    this.stopRequested = true;
+    this.running = false;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    const rec = this.recognition;
+    this.recognition = null;
+    try { rec?.stop(); } catch { /* already stopped */ }
+    release(this);
+  }
+
+  async dispose() {
+    await this.stopListening();
+    this.callbacks = {};
+  }
+}
+
 /** Used off-Android: the UI stays honest instead of pretending to listen. */
 class NoProvider implements QuranSpeechRecognitionProvider {
   readonly id = 'none' as const;
@@ -324,6 +460,8 @@ export async function getSpeechProvider(): Promise<QuranSpeechRecognitionProvide
   if (cachedProvider) return cachedProvider;
   const noor = new NoorNativeProvider();
   if (await noor.isAvailable()) return (cachedProvider = noor);
+  const web = new WebSpeechProvider();
+  if (await web.isAvailable()) return (cachedProvider = web);
   return (cachedProvider = new NoProvider());
 }
 
