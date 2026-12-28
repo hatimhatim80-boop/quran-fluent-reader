@@ -5,13 +5,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getSpeechProvider, type QuranSpeechRecognitionProvider } from '@/services/speechRecognition';
+import { getSpeechProvider, type QuranSpeechRecognitionProvider, type RecognitionOptions } from '@/services/speechRecognition';
 
 export type SpeechProviderType = 'native' | 'none';
 export type PermissionState = 'prompt' | 'granted' | 'denied' | 'unknown';
 
 export interface UseSpeechReturn {
-  start: (lang?: string) => Promise<boolean>;
+  start: (lang?: string, options?: RecognitionOptions) => Promise<boolean>;
   stop: () => Promise<void>;
   transcript: string;
   transcriptRef: React.RefObject<string>;
@@ -45,7 +45,7 @@ export function useSpeech(): UseSpeechReturn {
     return () => { cancelled = true; void providerRef.current?.dispose(); };
   }, []);
 
-  const start = useCallback(async (lang = 'ar-SA') => {
+  const start = useCallback(async (lang = 'ar-SA', options: RecognitionOptions = {}) => {
     const provider = providerRef.current || (await getSpeechProvider());
     providerRef.current = provider;
     if (provider.id === 'none') return false;
@@ -63,7 +63,7 @@ export function useSpeech(): UseSpeechReturn {
       onFinalResult: text => { transcriptRef.current = text; setTranscript(text); setIsListening(false); },
       onStateChange: state => setIsListening(state === 'listening'),
       onError: message => setError(message),
-    });
+    }, options);
     setIsListening(started);
     return started;
   }, []);

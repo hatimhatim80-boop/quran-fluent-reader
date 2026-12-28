@@ -5,7 +5,7 @@ import { useSessionsStore } from '@/stores/sessionsStore';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { ReviewCardIndex } from './ReviewCardIndex';
-import { Ban, ChevronLeft, ChevronRight, X, Eye, Settings2, Flag, List, Archive, ArchiveRestore, Play, Pause, SkipForward, Volume2 } from 'lucide-react';
+import { Ban, ChevronLeft, ChevronRight, X, Eye, Settings2, Flag, List, Archive, ArchiveRestore, Play, Pause, SkipForward, Volume2, Mic, Square } from 'lucide-react';
 import { ReviewQueueEntry, partitionSessionCards, promoteDueQueue, getNextDueCountdownLabel } from '@/utils/reviewQueue';
 import { compareMushafCards } from '@/utils/reviewSessionPlanning';
 import { SessionFontSettings } from '@/components/SessionFontSettings';
@@ -15,6 +15,7 @@ import { useTahfeezStore } from '@/stores/tahfeezStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { captureTahfeezSettings, applyTahfeezSettings } from '@/utils/tahfeezSessionSettings';
 import { playAyahSequence, stopAudio, DEFAULT_RECITER_ID } from '@/services/quranAudio';
+import { useRecitationAnswer } from '@/hooks/useRecitationAnswer';
 import { toast } from 'sonner';
 import { AyahRef, previousAyahRef } from '@/utils/pageAyahRefs';
 
@@ -50,6 +51,8 @@ interface SRSReviewSessionProps {
   getCardWordCount?: (card: SRSCard) => number;
   /** Exact surah/ayah of the card — needed for recitation. */
   getCardAyahRef?: (card: SRSCard) => Promise<AyahRef | null>;
+  /** Exact hidden words that must be recited before revealing the answer. */
+  getCardRecitationWords?: (card: SRSCard) => string[];
 }
 
 type QueueOrder = 'smart' | 'mushaf' | 'random';
@@ -78,6 +81,7 @@ export function SRSReviewSession({
   enableRevealModes = false,
   getCardWordCount,
   getCardAyahRef,
+  getCardRecitationWords,
 
 }: SRSReviewSessionProps) {
   const rateCard = useSRSStore(s => s.rateCard);
@@ -374,6 +378,28 @@ export function SRSReviewSession({
   const wordByWord = enableRevealModes && activeRevealMode !== 'smart' && totalCardWords > 0;
   const fullyRevealed = !wordByWord || revealedWords >= totalCardWords;
 
+  const recitationWords = useMemo(
+    () => (card && getCardRecitationWords ? getCardRecitationWords(card) : []).filter(Boolean),
+    [card, getCardRecitationWords],
+  );
+  const handleRecitationComplete = useCallback(() => {
+    setAnswerRevealed(true);
+    if (enableRevealModes && activeRevealMode !== 'smart') {
+      setRevealedWords(Math.max(totalCardWords, 1));
+      setAutoPaused(false);
+    }
+    toast.success('تم قبول التسميع وإظهار الإجابة');
+  }, [activeRevealMode, enableRevealModes, totalCardWords]);
+  const recitation = useRecitationAnswer({
+    words: recitationWords,
+    enabled: enableRevealModes && !answerRevealed,
+    onComplete: handleRecitationComplete,
+  });
+
+  useEffect(() => {
+    if (answerRevealed) void recitation.stop();
+  }, [answerRevealed, recitation.stop]);
+
   // Fresh card: reset reveal progress and take the latest chosen method.
   useEffect(() => {
     setRevealedWords(0);
@@ -442,12 +468,13 @@ export function SRSReviewSession({
 
   const intervals = useMemo(() => card ? previewIntervals(card) : [], [card]);
   const handleRevealAnswer = useCallback(() => {
+    void recitation.stop();
     setAnswerRevealed(true);
     if (enableRevealModes && activeRevealMode !== 'smart') {
       setRevealedWords(1);
       setAutoPaused(false);
     }
-  }, [enableRevealModes, activeRevealMode]);
+  }, [enableRevealModes, activeRevealMode, recitation.stop]);
 
   const revealNextWord = useCallback(() => setRevealedWords(n => Math.min(n + 1, Math.max(totalCardWords, 1))), [totalCardWords]);
   const revealWholeAyah = useCallback(() => setRevealedWords(Math.max(totalCardWords, 1)), [totalCardWords]);
@@ -491,6 +518,7 @@ export function SRSReviewSession({
   }, [unarchiveCard, suspendedIds, scheduledOutIds, commitQueues]);
 
   const handleRate = useCallback((rating: SRSRating, customInterval?: number) => {
+    void recitation.stop();
     if (!card || !currentEntry || !answerRevealed || !fullyRevealed || ratingLock.current === currentEntry.order || queueRef.current.activeQueue[queueRef.current.currentIdx]?.order !== currentEntry.order) return;
     if (customInterval !== undefined && (!Number.isFinite(customInterval) || customInterval < 0)) return;
     ratingLock.current = currentEntry.order;
@@ -529,7 +557,7 @@ export function SRSReviewSession({
     setRatingsMap(prev => { const m = new Map(prev); m.set(card.id, rating); return m; });
     setAnswerRevealed(false);
     setShowManualInterval(false);
-  }, [card, currentEntry, activeQueue, currentIdx, delayedQueue, rateCard, onFinish, sessionId, markGeneralSessionCompleted, answerRevealed, reviewedIds, fullyRevealed, enableRevealModes, commitQueues]);
+  }, [card, currentEntry, activeQueue, currentIdx, delayedQueue, rateCard, onFinish, sessionId, markGeneralSessionCompleted, answerRevealed, reviewedIds, fullyRevealed, enableRevealModes, commitQueues, recitation.stop]);
 
   const completeReviewSession = useCallback(() => {
     persistSessionState();
@@ -871,6 +899,32 @@ export function SRSReviewSession({
           {!answerRevealed ? (
 
             <div className="space-y-2">
+              {enableRevealModes && getCardRecitationWords && recitationWords.length > 0 && recitation.supported && (
+                <div className="space-y-1.5">
+                  <Button
+                    onClick={() => { void (recitation.isListening ? recitation.stop() : recitation.start()); }}
+                    variant={recitation.isListening ? 'destructive' : 'default'}
+                    className="w-full font-arabic text-base gap-2"
+                    size="lg"
+                  >
+                    {recitation.isListening ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                    {recitation.isListening ? 'إيقاف التسميع' : 'التسميع كإجابة'}
+                  </Button>
+                  <div className="flex items-center justify-center gap-2 text-[11px] font-arabic text-muted-foreground">
+                    <span>{recitation.position}/{recitation.total} كلمات</span>
+                    {recitation.status === 'try_again' && <span className="text-destructive">أعد النطق بوضوح</span>}
+                    {recitation.status === 'correct' && <span className="text-primary">✓ تطابق</span>}
+                  </div>
+                  {recitation.lastHeard && recitation.isListening && (
+                    <p className="text-[10px] text-center text-muted-foreground truncate" dir="rtl">
+                      سمع التطبيق: {recitation.lastHeard}
+                    </p>
+                  )}
+                  {recitation.error && (
+                    <p className="text-[10px] text-center text-destructive font-arabic">{recitation.error}</p>
+                  )}
+                </div>
+              )}
               <div className="flex gap-2">
                 <Button onClick={handleRevealAnswer} className="flex-1 font-arabic text-base gap-2" size="lg">
                   <Eye className="w-5 h-5" />

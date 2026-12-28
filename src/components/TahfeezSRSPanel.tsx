@@ -11,7 +11,8 @@ import { Plus, Download, Upload, Trash2, BookOpen, Type } from 'lucide-react';
 import { toast } from 'sonner';
 import { QuranPage } from '@/types/quran';
 import { normalizeArabic } from '@/utils/quranParser';
-import { getHiddenWordCountForAyah } from '@/utils/tahfeezSrsWordBlanking';
+import { isActualWord } from '@/utils/distributedBlanking';
+import { getHiddenWordCountForAyah, getHiddenWordTokensForAyah } from '@/utils/tahfeezSrsWordBlanking';
 
 import { tokenizeReviewPage, legacyFatihaGroupMatches, pageReferencesMatch } from '@/utils/reviewPageTokens';
 function formatArabicNumber(value: number): string { return new Intl.NumberFormat('ar-SA').format(value); }
@@ -217,6 +218,48 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
     distributionSeed,
   ]);
 
+  /** Exact hidden words required by the answer-by-recitation mode. */
+  const getCardRecitationWords = useCallback((card: SRSCard): string[] => {
+    const pd = allPages.find(page => page.pageNumber === card.page);
+    if (!pd) return [];
+
+    if (card.type === 'tahfeez-word') {
+      const tokens = extractPageWords(pd.text, card.page);
+      const startIndex = tokens.findIndex(token => token.key === card.contentKey);
+      if (startIndex < 0) return [];
+      const count = Math.max(1, hiddenWordsCount);
+      return tokens
+        .slice(startIndex, startIndex + count)
+        .filter(token => isActualWord(token.text))
+        .map(token => token.text);
+    }
+
+    const index = typeof card.meta?.ayahIndex === 'number' ? Number(card.meta.ayahIndex) : -1;
+    if (index < 0) return [];
+    const ayahGroup = extractPageAyahGroups(pd.text, card.page)[index];
+    if (!ayahGroup) return [];
+
+    if (reviewMode === 'ayah') {
+      return ayahGroup.filter(token => isActualWord(token.text)).map(token => token.text);
+    }
+
+    return getHiddenWordTokensForAyah(ayahGroup, {
+      hiddenWordsCount,
+      hiddenWordsMode,
+      hiddenWordsPercentage,
+      wordBlankPosition,
+      distributionSeed: distributionSeed + card.page + index,
+    }).map(token => token.text);
+  }, [
+    allPages,
+    hiddenWordsCount,
+    reviewMode,
+    hiddenWordsMode,
+    hiddenWordsPercentage,
+    wordBlankPosition,
+    distributionSeed,
+  ]);
+
   /** Exact surah/ayah of the card — keeps recitation matched to the text. */
   const getCardAyahRef = useCallback(async (card: SRSCard): Promise<AyahRef | null> => {
     const idx = typeof card.meta?.ayahIndex === 'number' ? Number(card.meta.ayahIndex) : -1;
@@ -243,6 +286,7 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
           enableRevealModes
           getCardWordCount={getCardWordCount}
           getCardAyahRef={getCardAyahRef}
+          getCardRecitationWords={getCardRecitationWords}
           defaultAnswerMode={showHiddenWordsPreview ? 'bottom' : 'inline'}
           answerModeOptions={showHiddenWordsPreview ? ['inline', 'bottom'] : ['inline']}
           renderAnswer={showHiddenWordsPreview ? ((card) => card.type === 'tahfeez-word' ? (
