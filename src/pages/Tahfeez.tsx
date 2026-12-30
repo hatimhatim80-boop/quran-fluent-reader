@@ -597,6 +597,14 @@ export default function TahfeezPage() {
   // True while we're pausing between ayah/segment repetitions — blocks stall recovery
   const repeatPauseActiveRef = useRef(false);
 
+  // Older saved settings could leave the start at Juz/Hizb 10 while the
+  // untouched end stayed at 1. Treat that legacy default as a single selection.
+  useEffect(() => {
+    if ((quizScope === 'juz' || quizScope === 'hizb') && quizScopeFrom > 1 && quizScopeTo === 1) {
+      setQuizScopeTo(quizScopeFrom);
+    }
+  }, [quizScope, quizScopeFrom, quizScopeTo, setQuizScopeTo]);
+
   // Compute pages range for multi-page quiz
   const quizPagesRange = useMemo(() => {
     // Helper: get pages with stored items (for custom quiz source)
