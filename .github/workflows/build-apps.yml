@@ -7,10 +7,17 @@ on:
   release:
     types: [created]
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: 'Build the Android APK without desktop releases'
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   # Build Tauri Desktop Apps
   build-tauri:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.android_only != true }}
     strategy:
       fail-fast: false
       matrix:
