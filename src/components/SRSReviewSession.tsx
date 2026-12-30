@@ -204,6 +204,9 @@ export function SRSReviewSession({
   const [elapsedMs, setElapsedMs] = useState(() =>
     sessionId ? useReviewSessionStore.getState().getSession(sessionId)?.elapsedMs ?? 0 : 0
   );
+  const elapsedBaseMsRef = useRef(0);
+  const elapsedStartedAtRef = useRef(Date.now());
+  const lastSavedElapsedBucketRef = useRef(0);
 
   // Count time only while this review screen is open. Persist periodically so
   // an interrupted app can resume from its last saved elapsed time.
@@ -212,15 +215,15 @@ export function SRSReviewSession({
       setElapsedMs(0);
       return;
     }
-    const baseElapsed = useReviewSessionStore.getState().getSession(sessionId)?.elapsedMs ?? 0;
-    const startedAt = Date.now();
-    let lastSavedBucket = Math.floor(baseElapsed / 5000);
-    const elapsedNow = () => baseElapsed + Math.max(0, Date.now() - startedAt);
-    setElapsedMs(baseElapsed);
+    elapsedBaseMsRef.current = useReviewSessionStore.getState().getSession(sessionId)?.elapsedMs ?? 0;
+    elapsedStartedAtRef.current = Date.now();
+    lastSavedElapsedBucketRef.current = Math.floor(elapsedBaseMsRef.current / 5000);
+    const elapsedNow = () => elapsedBaseMsRef.current + Math.max(0, Date.now() - elapsedStartedAtRef.current);
+    setElapsedMs(elapsedBaseMsRef.current);
 
     const persistElapsed = () => {
       const value = elapsedNow();
-      lastSavedBucket = Math.floor(value / 5000);
+      lastSavedElapsedBucketRef.current = Math.floor(value / 5000);
       setElapsedMs(value);
       updateSessionMeta(sessionId, { elapsedMs: value });
     };
@@ -228,8 +231,8 @@ export function SRSReviewSession({
       const value = elapsedNow();
       setElapsedMs(value);
       const bucket = Math.floor(value / 5000);
-      if (bucket > lastSavedBucket) {
-        lastSavedBucket = bucket;
+      if (bucket > lastSavedElapsedBucketRef.current) {
+        lastSavedElapsedBucketRef.current = bucket;
         updateSessionMeta(sessionId, { elapsedMs: value });
       }
     }, 1000);
@@ -240,6 +243,15 @@ export function SRSReviewSession({
       window.removeEventListener('pagehide', persistElapsed);
       persistElapsed();
     };
+  }, [sessionId, enableRevealModes, updateSessionMeta]);
+
+  const resetReviewElapsed = useCallback(() => {
+    if (!sessionId || !enableRevealModes) return;
+    elapsedBaseMsRef.current = 0;
+    elapsedStartedAtRef.current = Date.now();
+    lastSavedElapsedBucketRef.current = 0;
+    setElapsedMs(0);
+    updateSessionMeta(sessionId, { elapsedMs: 0 });
   }, [sessionId, enableRevealModes, updateSessionMeta]);
 
   /** Reorders the remaining cards live and saves the choice on this session. */
@@ -752,12 +764,23 @@ export function SRSReviewSession({
 
         <Progress value={progress} className="h-1 rounded-none shrink-0" />
         {portalName === 'التحفيظ' && sessionId && (
-          <div className="h-7 shrink-0 px-3 flex items-center justify-between border-b border-border/70 bg-card/50 font-arabic text-[11px]">
+          <div className="min-h-8 shrink-0 px-3 flex items-center justify-between gap-2 border-b border-border/70 bg-card/50 font-arabic text-[11px]">
             <span className="text-muted-foreground">وقت جلسة الحفظ</span>
-            <span className="flex items-center gap-1 text-primary font-mono tabular-nums" aria-live="off">
-              <Clock className="h-3.5 w-3.5" />
-              {formatReviewElapsedTime(elapsedMs)}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1 text-primary font-mono tabular-nums" aria-live="off">
+                <Clock className="h-3.5 w-3.5" />
+                {formatReviewElapsedTime(elapsedMs)}
+              </span>
+              <button
+                type="button"
+                onClick={resetReviewElapsed}
+                className="rounded px-2 py-1 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="تصفير عداد وقت الجلسة"
+                title="تصفير وقت الجلسة"
+              >
+                تصفير
+              </button>
+            </div>
           </div>
         )}
 
