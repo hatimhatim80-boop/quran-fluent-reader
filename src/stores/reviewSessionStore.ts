@@ -115,6 +115,8 @@ export interface ReviewSessionMeta {
   archivedInSession: string[];
   suspendedIds: string[];
   currentIdx: number;
+  /** Elapsed active time in this review session, in milliseconds. */
+  elapsedMs?: number;
   currentCardId?: string;
   queueOrderIds?: string[];
   scheduledOutIds?: string[];
