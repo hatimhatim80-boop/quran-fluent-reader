@@ -246,6 +246,7 @@ export function ReviewSessionSetup({
         archivedInSession: [],
         suspendedIds: [],
         currentIdx: 0,
+        elapsedMs: 0,
         currentCardId: undefined,
         queueOrderIds: undefined,
         scheduledOutIds: undefined,
@@ -446,7 +447,7 @@ export function ReviewSessionSetup({
       {/* Scope */}
       <div className="bg-card border border-border rounded-lg p-3">
         <SRSScopeSelector scope={scope} onChange={next => { setScope(next); if (next.type === 'flagged') setSessionType('flagged'); }} currentPage={currentPage} showFlagged />
-          {['surah', 'hizb', 'juz'].includes(scope.type) && <p className="text-xs text-muted-foreground mt-2">يُحسب هذا النطاق بحسب صفحات المصحف، بما فيها الصفحات المشتركة.</p>}
+          {scopePages && ['surah', 'hizb', 'juz'].includes(scope.type) && <p className="text-xs text-muted-foreground mt-2">نطاق الصفحات: {scopePages[0]}–{scopePages[scopePages.length - 1]}، مع احتساب الصفحات المشتركة عند حدود النطاق.</p>}
       </div>
 
       {/* Archive filter */}

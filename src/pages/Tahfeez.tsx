@@ -29,6 +29,7 @@ import { TahfeezQuizView } from '@/components/TahfeezQuizView';
 import { TahfeezSelectionView } from '@/components/TahfeezSelectionView';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { SURAH_INFO, SURAH_NAMES } from '@/utils/quranPageIndex';
+import { pageScope } from '@/utils/ghareebSessionSafety';
 // SettingsDialog removed — Tahfeez has its own inline settings
 import { AutoPlayDebugPanel } from '@/components/AutoPlayDebugPanel';
 import { TahfeezFontSettings } from '@/components/TahfeezFontSettings';
@@ -596,6 +597,14 @@ export default function TahfeezPage() {
   // True while we're pausing between ayah/segment repetitions — blocks stall recovery
   const repeatPauseActiveRef = useRef(false);
 
+  // Older saved settings could leave the start at Juz/Hizb 10 while the
+  // untouched end stayed at 1. Treat that legacy default as a single selection.
+  useEffect(() => {
+    if ((quizScope === 'juz' || quizScope === 'hizb') && quizScopeFrom > 1 && quizScopeTo === 1) {
+      setQuizScopeTo(quizScopeFrom);
+    }
+  }, [quizScope, quizScopeFrom, quizScopeTo, setQuizScopeTo]);
+
   // Compute pages range for multi-page quiz
   const quizPagesRange = useMemo(() => {
     // Helper: get pages with stored items (for custom quiz source)
@@ -626,38 +635,8 @@ export default function TahfeezPage() {
       for (let p = startPage; p <= endPage; p++) pages.push(p);
       return filterToStoredPages(pages);
     }
-    if (quizScope === 'juz') {
-      const fromJuz = Math.min(quizScopeFrom, quizScopeTo);
-      const toJuz = Math.max(quizScopeFrom, quizScopeTo);
-      const startPage = JUZ_DATA[Math.max(0, fromJuz - 1)]?.page || 1;
-      const endPage = toJuz < 30 ? (JUZ_DATA[toJuz]?.page || 605) - 1 : 604;
-      const pages: number[] = [];
-      for (let p = startPage; p <= endPage; p++) pages.push(p);
-      return filterToStoredPages(pages);
-    }
-    if (quizScope === 'hizb') {
-      const fromHizb = Math.min(quizScopeFrom, quizScopeTo);
-      const toHizb = Math.max(quizScopeFrom, quizScopeTo);
-      // Each juz has 2 hizbs
-      const fromJuzIdx = Math.floor((fromHizb - 1) / 2);
-      const fromJuz = JUZ_DATA[fromJuzIdx];
-      const toJuzIdx = Math.floor((toHizb - 1) / 2);
-      const isSecondHalf = (fromHizb - 1) % 2 === 1;
-      const toIsSecondHalf = (toHizb - 1) % 2 === 1;
-      
-      const startPage = isSecondHalf
-        ? Math.floor((fromJuz.page + (JUZ_DATA[fromJuzIdx + 1]?.page || 605)) / 2)
-        : fromJuz.page;
-      
-      let endPage: number;
-      if (toIsSecondHalf) {
-        endPage = (toJuzIdx + 1 < 30 ? JUZ_DATA[toJuzIdx + 1].page : 605) - 1;
-      } else {
-        const juzEnd = JUZ_DATA[toJuzIdx + 1]?.page || 605;
-        endPage = Math.floor((JUZ_DATA[toJuzIdx].page + juzEnd) / 2) - 1;
-      }
-      const pages: number[] = [];
-      for (let p = startPage; p <= Math.min(endPage, 604); p++) pages.push(p);
+    if (quizScope === 'juz' || quizScope === 'hizb') {
+      const pages = pageScope(quizScope, quizScopeFrom, quizScopeTo) ?? [];
       return filterToStoredPages(pages);
     }
     return [currentPage];
@@ -2355,18 +2334,18 @@ export default function TahfeezPage() {
                   {quizScope === 'juz' && (
                     <div className="flex items-center gap-2">
                       <label className="text-xs font-arabic text-muted-foreground whitespace-nowrap">من جزء:</label>
-                      <Input type="number" min={1} max={30} value={quizScopeFrom} onChange={e => setQuizScopeFrom(Math.max(1, Math.min(30, parseInt(e.target.value) || 1)))} className="h-8 text-xs w-16" />
+                      <Input type="number" min={1} max={30} value={quizScopeFrom} onChange={e => { const next = Math.max(1, Math.min(30, parseInt(e.target.value) || 1)); const wasSingle = quizScopeFrom === quizScopeTo; setQuizScopeFrom(next); if (wasSingle) setQuizScopeTo(next); }} className="h-8 text-xs w-16" />
                       <label className="text-xs font-arabic text-muted-foreground whitespace-nowrap">إلى جزء:</label>
-                      <Input type="number" min={1} max={30} value={quizScopeTo} onChange={e => setQuizScopeTo(Math.max(1, Math.min(30, parseInt(e.target.value) || 1)))} className="h-8 text-xs w-16" />
+                      <Input type="number" min={1} max={30} value={quizScopeTo} onChange={e => { const next = Math.max(1, Math.min(30, parseInt(e.target.value) || 1)); const wasSingle = quizScopeFrom === quizScopeTo; setQuizScopeTo(next); if (wasSingle) setQuizScopeFrom(next); }} className="h-8 text-xs w-16" />
                     </div>
                   )}
 
                   {quizScope === 'hizb' && (
                     <div className="flex items-center gap-2">
                       <label className="text-xs font-arabic text-muted-foreground whitespace-nowrap">من حزب:</label>
-                      <Input type="number" min={1} max={60} value={quizScopeFrom} onChange={e => setQuizScopeFrom(Math.max(1, Math.min(60, parseInt(e.target.value) || 1)))} className="h-8 text-xs w-16" />
+                      <Input type="number" min={1} max={60} value={quizScopeFrom} onChange={e => { const next = Math.max(1, Math.min(60, parseInt(e.target.value) || 1)); const wasSingle = quizScopeFrom === quizScopeTo; setQuizScopeFrom(next); if (wasSingle) setQuizScopeTo(next); }} className="h-8 text-xs w-16" />
                       <label className="text-xs font-arabic text-muted-foreground whitespace-nowrap">إلى حزب:</label>
-                      <Input type="number" min={1} max={60} value={quizScopeTo} onChange={e => setQuizScopeTo(Math.max(1, Math.min(60, parseInt(e.target.value) || 1)))} className="h-8 text-xs w-16" />
+                      <Input type="number" min={1} max={60} value={quizScopeTo} onChange={e => { const next = Math.max(1, Math.min(60, parseInt(e.target.value) || 1)); const wasSingle = quizScopeFrom === quizScopeTo; setQuizScopeTo(next); if (wasSingle) setQuizScopeFrom(next); }} className="h-8 text-xs w-16" />
                     </div>
                   )}
 

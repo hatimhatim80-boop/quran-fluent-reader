@@ -5,7 +5,7 @@ import { useSessionsStore } from '@/stores/sessionsStore';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { ReviewCardIndex } from './ReviewCardIndex';
-import { Ban, ChevronLeft, ChevronRight, X, Eye, Settings2, Flag, List, Archive, ArchiveRestore, Play, Pause, SkipForward, Volume2, Mic, Square } from 'lucide-react';
+import { Ban, ChevronLeft, ChevronRight, X, Eye, Settings2, Flag, List, Archive, ArchiveRestore, Play, Pause, SkipForward, Clock, Volume2, Mic, Square } from 'lucide-react';
 import { ReviewQueueEntry, partitionSessionCards, promoteDueQueue, getNextDueCountdownLabel } from '@/utils/reviewQueue';
 import { compareMushafCards } from '@/utils/reviewSessionPlanning';
 import { SessionFontSettings } from '@/components/SessionFontSettings';
@@ -56,6 +56,14 @@ interface SRSReviewSessionProps {
 }
 
 type QueueOrder = 'smart' | 'mushaf' | 'random';
+
+function formatReviewElapsedTime(ms: number): string {
+  const totalSeconds = Math.floor(Math.max(0, ms) / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
 
 const ANSWER_MODE_LABEL: Record<AnswerDisplayMode, string> = {
   bottom: 'أسفل',
@@ -193,6 +201,58 @@ export function SRSReviewSession({
   const [nextDueCountdown, setNextDueCountdown] = useState<string | null>(null);
   const nextOrderRef = useRef(cards.length);
   const sessionCreatedAt = useRef(Date.now());
+  const [elapsedMs, setElapsedMs] = useState(() =>
+    sessionId ? useReviewSessionStore.getState().getSession(sessionId)?.elapsedMs ?? 0 : 0
+  );
+  const elapsedBaseMsRef = useRef(0);
+  const elapsedStartedAtRef = useRef(Date.now());
+  const lastSavedElapsedBucketRef = useRef(0);
+
+  // Count time only while this review screen is open. Persist periodically so
+  // an interrupted app can resume from its last saved elapsed time.
+  useEffect(() => {
+    if (!sessionId || !enableRevealModes) {
+      setElapsedMs(0);
+      return;
+    }
+    elapsedBaseMsRef.current = useReviewSessionStore.getState().getSession(sessionId)?.elapsedMs ?? 0;
+    elapsedStartedAtRef.current = Date.now();
+    lastSavedElapsedBucketRef.current = Math.floor(elapsedBaseMsRef.current / 5000);
+    const elapsedNow = () => elapsedBaseMsRef.current + Math.max(0, Date.now() - elapsedStartedAtRef.current);
+    setElapsedMs(elapsedBaseMsRef.current);
+
+    const persistElapsed = () => {
+      const value = elapsedNow();
+      lastSavedElapsedBucketRef.current = Math.floor(value / 5000);
+      setElapsedMs(value);
+      updateSessionMeta(sessionId, { elapsedMs: value });
+    };
+    const timer = window.setInterval(() => {
+      const value = elapsedNow();
+      setElapsedMs(value);
+      const bucket = Math.floor(value / 5000);
+      if (bucket > lastSavedElapsedBucketRef.current) {
+        lastSavedElapsedBucketRef.current = bucket;
+        updateSessionMeta(sessionId, { elapsedMs: value });
+      }
+    }, 1000);
+
+    window.addEventListener('pagehide', persistElapsed);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', persistElapsed);
+      persistElapsed();
+    };
+  }, [sessionId, enableRevealModes, updateSessionMeta]);
+
+  const resetReviewElapsed = useCallback(() => {
+    if (!sessionId || !enableRevealModes) return;
+    elapsedBaseMsRef.current = 0;
+    elapsedStartedAtRef.current = Date.now();
+    lastSavedElapsedBucketRef.current = 0;
+    setElapsedMs(0);
+    updateSessionMeta(sessionId, { elapsedMs: 0 });
+  }, [sessionId, enableRevealModes, updateSessionMeta]);
 
   /** Reorders the remaining cards live and saves the choice on this session. */
   const applyQueueOrder = useCallback((mode: QueueOrder) => {
@@ -703,6 +763,26 @@ export function SRSReviewSession({
         )}
 
         <Progress value={progress} className="h-1 rounded-none shrink-0" />
+        {portalName === 'التحفيظ' && sessionId && (
+          <div className="min-h-8 shrink-0 px-3 flex items-center justify-between gap-2 border-b border-border/70 bg-card/50 font-arabic text-[11px]">
+            <span className="text-muted-foreground">وقت جلسة الحفظ</span>
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1 text-primary font-mono tabular-nums" aria-live="off">
+                <Clock className="h-3.5 w-3.5" />
+                {formatReviewElapsedTime(elapsedMs)}
+              </span>
+              <button
+                type="button"
+                onClick={resetReviewElapsed}
+                className="rounded px-2 py-1 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="تصفير عداد وقت الجلسة"
+                title="تصفير وقت الجلسة"
+              >
+                تصفير
+              </button>
+            </div>
+          </div>
+        )}
 
         {!focusMode && (
           <details className="border-b border-border bg-card/40 px-3 py-2 shrink-0">
