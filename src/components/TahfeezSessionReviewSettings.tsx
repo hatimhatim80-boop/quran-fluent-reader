@@ -6,9 +6,10 @@ import { Switch } from '@/components/ui/switch';
 
 interface TahfeezSessionReviewSettingsProps {
   showDebugBadge?: boolean;
+  wordCards?: boolean;
 }
 
-export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge = false }: TahfeezSessionReviewSettingsProps) {
+export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge = false, wordCards = false }: TahfeezSessionReviewSettingsProps) {
   const {
     reviewMode,
     setReviewMode,
@@ -44,7 +45,7 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
   return (
     <div className="bg-card border border-border rounded-lg p-3 space-y-3 font-arabic" dir="rtl" data-testid="tahfeez-session-review-settings">
 
-      {/* Review mode: ayah / word / mixed */}
+      {wordCards ? <p className="text-xs leading-6 text-muted-foreground">تبدأ بطاقات الكلمات من الكلمة المحددة. لمراجعة آيات متتالية اختر «آيات» عند إعداد الجلسة.</p> :
       <div className="space-y-1.5">
         <p className="text-xs text-muted-foreground">نوع المراجعة</p>
         <div className="flex flex-wrap gap-1.5">
@@ -82,21 +83,24 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
             مختلط
           </Button>
         </div>
-      </div>
+      </div>}
 
       {/* Hidden ayat count — shown for ayah and mixed modes */}
-      {(reviewMode === 'ayah' || reviewMode === 'mixed') && (
+      {!wordCards && (reviewMode === 'ayah' || reviewMode === 'mixed') && (
         <div className="space-y-1">
-          <label className="text-xs text-muted-foreground">
-            عدد الآيات المخفية: <span className="text-primary font-bold">{hiddenAyatCount}</span>
-          </label>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold">عدد الآيات المتتالية</span>
+            <span className="text-primary font-bold tabular-nums" data-testid="hidden-ayah-count">{hiddenAyatCount}</span>
+          </div>
           <div className="flex flex-wrap gap-1.5">
-            {[1, 2, 3, 5].map((n) => (
+            {[1, 2, 3, 4, 5, 10, 15].map((n) => (
               <Button
                 key={n}
+                data-testid={'hide-ayat-' + n}
+                aria-pressed={hiddenAyatCount === n}
                 variant={hiddenAyatCount === n ? 'default' : 'outline'}
                 size="sm"
-                className="text-[11px] h-7 px-3 min-w-[2.2rem]"
+                className="text-sm h-9 px-1 min-w-[2rem] flex-1"
                 onClick={() => {
                   setHiddenAyatCount(n);
                   setAyahCount(n);
@@ -108,6 +112,8 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
             ))}
           </div>
           <Slider
+            className="py-2"
+            aria-label="عدد الآيات المتتالية"
             value={[hiddenAyatCount]}
             onValueChange={([v]) => {
               setHiddenAyatCount(v);
@@ -118,13 +124,17 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
             max={15}
             step={1}
           />
+          <p className="text-xs leading-5 text-muted-foreground">
+            {reviewMode === 'ayah' ? 'تُخفى الآيات كاملة وتظهر كل كلمة عند تسميعها.' : 'تُخفى الكلمات المحددة من كل آية وتظهر بالتسميع.'}
+            {' '}تقتصر المجموعة على الآيات المتاحة في نطاق الجلسة.
+          </p>
         </div>
       )}
 
       {/* Word hiding settings — shown for word and mixed modes */}
-      {(reviewMode === 'word' || reviewMode === 'mixed') && (
+      {(wordCards || reviewMode === 'word' || reviewMode === 'mixed') && (
       <>
-      <div className="space-y-1.5">
+      {!wordCards && <div className="space-y-1.5">
         <p className="text-xs text-muted-foreground">وضع الكلمات</p>
         <div className="flex flex-wrap gap-1.5">
           <Button
@@ -150,20 +160,21 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
             نسبة مئوية
           </Button>
         </div>
-      </div>
+      </div>}
 
       <div className="space-y-1">
         <label className="text-xs text-muted-foreground">
-          عدد الكلمات المخفية: <span className="text-primary font-bold">{hiddenWordsCount}</span>
+          عدد الكلمات المخفية <span className="text-primary font-bold">{hiddenWordsCount}</span>
         </label>
         <div className="flex flex-wrap gap-1.5">
           {[1, 2, 3, 5, 10].map((n) => (
             <Button
               key={n}
+              data-testid={'hide-words-' + n}
               variant={hiddenWordsCount === n ? 'default' : 'outline'}
               size="sm"
               className="text-[11px] h-7 px-3 min-w-[2.2rem]"
-              disabled={hiddenWordsMode !== 'fixed-count'}
+              disabled={!wordCards && hiddenWordsMode !== 'fixed-count'}
               onClick={() => {
                 setHiddenWordsCount(n);
                 applyAyahCountMode();
@@ -182,11 +193,11 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
           min={1}
           max={20}
           step={1}
-          disabled={hiddenWordsMode !== 'fixed-count'}
+          disabled={!wordCards && hiddenWordsMode !== 'fixed-count'}
         />
       </div>
 
-      {hiddenWordsMode === 'percentage' && (
+      {!wordCards && hiddenWordsMode === 'percentage' && (
         <div className="space-y-1">
           <label className="text-xs text-muted-foreground">
             النسبة المئوية: <span className="text-primary font-bold">{hiddenWordsPercentage}%</span>
@@ -204,6 +215,7 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
         </div>
       )}
 
+      {!wordCards && <>
       <div className="space-y-1.5">
         <p className="text-xs text-muted-foreground">طريقة التوزيع</p>
         <div className="flex flex-wrap gap-1.5">
@@ -241,6 +253,7 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
             ].map((opt) => (
               <Button
                 key={opt.value}
+                data-testid={'blank-position-' + opt.value}
                 variant={wordBlankPosition === opt.value ? 'default' : 'outline'}
                 size="sm"
                 className="text-[11px] h-7 px-2.5"
@@ -254,6 +267,7 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
             ))}
           </div>
         </div>
+      </>}
       </>
       )}
 

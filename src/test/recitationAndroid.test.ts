@@ -105,6 +105,33 @@ describe('Android microphone bridge with simulated Android callbacks', () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
+  it('pauses at a missing word and resumes from that exact blank', async () => {
+    await act(async () => { await answer.start(); });
+    await act(async () => { mock.events.get('partialResults')?.({text:'لا يحب الله الجهر بالخير من القول'}); });
+    expect(answer.position).toBe(4);
+    expect(answer.completed).toBe(false);
+    await act(async () => { await answer.stop(); });
+    expect(answer.position).toBe(4);
+    await act(async () => { expect(await answer.start()).toBe(true); });
+    expect(answer.position).toBe(4);
+    await act(async () => { mock.events.get('partialResults')?.({text:'بالسوء من القول'}); });
+    expect(answer.position).toBe(7);
+    await act(async () => { await answer.reset(); });
+    expect(answer.position).toBe(0);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('requires the correct word after an error even for similar words', async () => {
+    await render('سميعًا عليمًا');
+    await act(async () => { await answer.start(); });
+    await act(async () => { mock.events.get('partialResults')?.({text:'سميعا عظيما'}); });
+    expect(answer.position).toBe(1);
+    expect(complete).not.toHaveBeenCalled();
+    await act(async () => { mock.events.get('partialResults')?.({text:'سميعا عليما'}); });
+    expect(answer.completed).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it('ignores a delayed result after the expected words change', async () => {
     let finish!: (value: {text: string}) => void;
     mock.plugin.dictate.mockImplementation(() => new Promise(resolve => {finish = resolve;}));

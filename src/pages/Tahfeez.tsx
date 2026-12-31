@@ -34,8 +34,7 @@ import { pageScope } from '@/utils/ghareebSessionSafety';
 import { AutoPlayDebugPanel } from '@/components/AutoPlayDebugPanel';
 import { TahfeezFontSettings } from '@/components/TahfeezFontSettings';
 import { TahfeezAutoQuizSettings } from '@/components/TahfeezAutoQuizSettings';
-import { TahfeezSRSPanel, extractPageWords, extractPageAyahGroups } from '@/components/TahfeezSRSPanel';
-import { getHiddenWordTokensForAyah } from '@/utils/tahfeezSrsWordBlanking';
+import { TahfeezSRSPanel } from '@/components/TahfeezSRSPanel';
 import { TahfeezSessionReviewSettings } from '@/components/TahfeezSessionReviewSettings';
 import { SessionFontSettings } from '@/components/SessionFontSettings';
 import { StableSessionTimer } from '@/components/StableSessionTimer';
@@ -120,13 +119,10 @@ export default function TahfeezPage() {
     segmentMcqMultiPage, setSegmentMcqMultiPage,
     segmentMcqBlankDuration, setSegmentMcqBlankDuration,
     rotateDistributionSeed,
-    reviewMode,
     hiddenAyatCount, setHiddenAyatCount,
     hiddenWordsCount, setHiddenWordsCount,
     hiddenWordsMode,
     hiddenWordsPercentage, setHiddenWordsPercentage,
-    distributionSeed,
-    wordBlankPosition,
   } = useTahfeezStore();
 
   const speech = useSpeech();
@@ -2546,109 +2542,6 @@ export default function TahfeezPage() {
               allPages={pages}
               resumeSessionId={activeSessionType === 'tahfeez-review' ? resolvedSessionId : null}
               onNavigateToPage={goToPage}
-              renderPageWithBlanks={(pg, blankedKeys, card, revealState) => {
-                const pgData = pages.find(p => p.pageNumber === pg);
-                if (!pgData) return null;
-                const answerRevealed = blankedKeys.length === 0;
-                // Word-by-word reveal: uncover only the first N words of the ayah.
-                const wordByWordCount = revealState && revealState.mode !== 'smart' && !revealState.full
-                  ? Math.max(revealState.revealedWords, 0)
-                  : null;
-
-                if (card.type === 'tahfeez-word') {
-                  // Word-level: blank the card word plus the following words,
-                  // as many as the "hidden words count" setting asks for.
-                  const wordKey = card.contentKey;
-                  const count = Math.max(1, hiddenWordsCount);
-                  let wordKeys = [wordKey];
-                  if (count > 1) {
-                    const tokens = extractPageWords(pgData.text, pg);
-                    const startIdx = tokens.findIndex(t => t.key === wordKey);
-                    if (startIdx >= 0) wordKeys = tokens.slice(startIdx, startIdx + count).map(t => t.key);
-                  }
-                  const progressive = wordByWordCount !== null
-                    ? new Set(wordKeys.slice(0, wordByWordCount))
-                    : null;
-                  return (
-                    <TahfeezQuizView
-                      page={pgData}
-                      quizSource="auto"
-                      storedItems={[]}
-                      autoBlankMode="ayah-count"
-                      waqfCombinedModes={[]}
-                      blankCount={0}
-                      ayahCount={1}
-                      activeBlankKey={answerRevealed ? null : wordKey}
-                      revealedKeys={progressive ?? (answerRevealed ? new Set(wordKeys) : new Set())}
-                      showAll={false}
-                      forceBlankedKeys={wordKeys}
-                    />
-                  );
-                }
-
-                // Ayah-level cards must also respect the session's word-hiding mode.
-                // Previously this branch always forced the complete ayah, so changing
-                // "عدد الكلمات المخفية" had no visible effect in ayah review sessions.
-                const stableAyahId = typeof card.meta?.ayahStableId === 'string' ? String(card.meta.ayahStableId) : null;
-                const forcedAyahIndex = typeof card.meta?.ayahIndex === 'number' ? Number(card.meta.ayahIndex) : null;
-                const ayahGroups = extractPageAyahGroups(pgData.text, pg);
-                const ayahGroup = forcedAyahIndex !== null ? ayahGroups[forcedAyahIndex] : undefined;
-                const useWordBlanks = reviewMode !== 'ayah' && !!ayahGroup;
-
-                if (useWordBlanks && ayahGroup) {
-                  const wordKeys = getHiddenWordTokensForAyah(ayahGroup, {
-                    hiddenWordsCount,
-                    hiddenWordsMode,
-                    hiddenWordsPercentage,
-                    wordBlankPosition,
-                    distributionSeed: distributionSeed + pg + (forcedAyahIndex ?? 0),
-                  }).map(token => token.key);
-                  const progressiveWordKeys = wordByWordCount !== null
-                    ? new Set(wordKeys.slice(0, wordByWordCount))
-                    : null;
-
-                  return (
-                    <TahfeezQuizView
-                      page={pgData}
-                      quizSource="auto"
-                      storedItems={[]}
-                      autoBlankMode="ayah-count"
-                      waqfCombinedModes={[]}
-                      blankCount={0}
-                      ayahCount={1}
-                      activeBlankKey={null}
-                      revealedKeys={progressiveWordKeys ?? (answerRevealed ? new Set(wordKeys) : new Set())}
-                      showAll={false}
-                      forceBlankedKeys={wordKeys}
-                    />
-                  );
-                }
-
-                // Ayah mode keeps the original whole-ayah behaviour.
-                let progressiveAyahKeys: Set<string> | null = null;
-                if (wordByWordCount !== null && ayahGroup) {
-                  progressiveAyahKeys = new Set(ayahGroup.slice(0, wordByWordCount).map(t => t.key));
-                }
-                const ayahFullyRevealed = wordByWordCount === null || !ayahGroup || wordByWordCount >= ayahGroup.length;
-                return (
-                  <TahfeezQuizView
-                    page={pgData}
-                    quizSource="auto"
-                    storedItems={[]}
-                    autoBlankMode="ayah-count"
-                    waqfCombinedModes={[]}
-                    blankCount={blankCount}
-                    ayahCount={1}
-                    activeBlankKey={null}
-                    revealedKeys={progressiveAyahKeys ?? new Set()}
-                    showAll={false}
-                    forceAyahIds={stableAyahId ? [stableAyahId] : undefined}
-                    forceAyahIndices={!stableAyahId && forcedAyahIndex !== null ? [forcedAyahIndex] : undefined}
-                    revealedAyahIds={answerRevealed && stableAyahId && ayahFullyRevealed ? [stableAyahId] : undefined}
-                  />
-                );
-              }}
-
             />
           </div>
         )}

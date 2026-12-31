@@ -12,11 +12,11 @@ import { Plus, Download, Upload, Trash2, BookOpen, Type } from 'lucide-react';
 import { toast } from 'sonner';
 import { QuranPage } from '@/types/quran';
 import { normalizeArabic } from '@/utils/quranParser';
-import { getHiddenWordCountForAyah, getHiddenWordTokensForAyah } from '@/utils/tahfeezSrsWordBlanking';
+import { TahfeezQuizView } from './TahfeezQuizView';
 
 import { tokenizeReviewPage, legacyFatihaGroupMatches, pageReferencesMatch } from '@/utils/reviewPageTokens';
 import { reviewBounds, reviewTitle } from '@/utils/reviewSessionNaming';
-import { getTahfeezReviewRecitationWords } from '@/utils/tahfeezReviewRecitation';
+import { buildHifzPrompt, visibleHifzKeys } from '@/utils/tahfeezReviewRecitation';
 function formatArabicNumber(value: number): string { return new Intl.NumberFormat('ar-SA').format(value); }
 function buildAyahStableId(page: number, index: number): string { return `ayah_${page}_${index}`; }
 export function extractPageWords(text: string, page: number) { return tokenizeReviewPage(text, page).allWordTokens; }
@@ -25,13 +25,13 @@ export function extractPageAyahGroups(text: string, page: number) { return token
 interface TahfeezSRSPanelProps {
   currentPage: number; totalPages: number; pageData: QuranPage | undefined;
   allPages: QuranPage[]; onNavigateToPage: (page: number) => void;
-  renderPageWithBlanks: (page: number, blankedKeys: string[], card: SRSCard, revealState?: CardRevealState) => React.ReactNode;
   /** The existing general session being opened from the sessions page. */
   resumeSessionId?: string | null;
 }
 
-export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, onNavigateToPage, renderPageWithBlanks, resumeSessionId }: TahfeezSRSPanelProps) {
+export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, onNavigateToPage, resumeSessionId }: TahfeezSRSPanelProps) {
   const showHiddenWordsPreview = useTahfeezStore((s) => s.showHiddenWordsPreview);
+  const hiddenAyatCount = useTahfeezStore(s => s.hiddenAyatCount);
   const hiddenWordsCount = useTahfeezStore(s => s.hiddenWordsCount);
   const reviewMode = useTahfeezStore(s => s.reviewMode);
   const hiddenWordsMode = useTahfeezStore(s => s.hiddenWordsMode);
@@ -196,61 +196,12 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
     input.click();
   }, [importData]);
 
-  /** Word count of the hidden ayah — drives word-by-word reveal. */
-  const getCardWordCount = useCallback((card: SRSCard): number => {
-    const pd = allPages.find(p => p.pageNumber === card.page);
-    if (!pd) return 0;
-    if (card.type === 'tahfeez-word') {
-      const words = extractPageWords(pd.text, card.page);
-      const index = words.findIndex(word => word.key === card.contentKey);
-      return index < 0 ? 0 : Math.min(Math.max(1, hiddenWordsCount), words.length - index);
-    }
-
-    const idx = typeof card.meta?.ayahIndex === 'number' ? Number(card.meta.ayahIndex) : -1;
-    if (idx < 0) return 0;
-    const groups = extractPageAyahGroups(pd.text, card.page);
-    const ayahGroup = groups[idx];
-    if (!ayahGroup) return 0;
-
-    // Ayah cards use the selected word count whenever the review mode is
-    // word-based (word or mixed); only ayah mode reveals the whole ayah.
-    if (reviewMode === 'ayah') return ayahGroup.length;
-    return getHiddenWordCountForAyah(ayahGroup, {
-      hiddenWordsCount,
-      hiddenWordsMode,
-      hiddenWordsPercentage,
-      wordBlankPosition,
-      distributionSeed: distributionSeed + card.page + idx,
-    });
-  }, [
-    allPages,
-    hiddenWordsCount,
-    reviewMode,
-    hiddenWordsMode,
-    hiddenWordsPercentage,
-    wordBlankPosition,
-    distributionSeed,
-  ]);
-
-  /** Exact hidden words required by the answer-by-recitation mode. */
-  const getCardRecitationWords = useCallback((card: SRSCard): string[] => {
-    return getTahfeezReviewRecitationWords(pageMap.get(card.page), card, {
-      reviewMode,
-      hiddenWordsCount,
-      hiddenWordsMode,
-      hiddenWordsPercentage,
-      wordBlankPosition,
-      distributionSeed,
-    });
-  }, [
-    pageMap,
-    hiddenWordsCount,
-    reviewMode,
-    hiddenWordsMode,
-    hiddenWordsPercentage,
-    wordBlankPosition,
-    distributionSeed,
-  ]);
+  const getHifzPrompt = useCallback((card: SRSCard, active: SRSCard[]) =>
+    buildHifzPrompt(card, active, parsedPages, {
+      reviewMode, hiddenAyatCount, hiddenWordsCount, hiddenWordsMode, hiddenWordsPercentage,
+      wordBlankPosition, distributionSeed,
+    }), [parsedPages, reviewMode, hiddenAyatCount, hiddenWordsCount, hiddenWordsMode,
+      hiddenWordsPercentage, wordBlankPosition, distributionSeed]);
 
   const getDefaultSessionName = reviewTitle;
 
@@ -276,19 +227,19 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
           onNavigateToPage={onNavigateToPage}
           portalName="التحفيظ"
           focusMode
-          settingsPanel={<TahfeezSessionReviewSettings />}
+          settingsPanel={<TahfeezSessionReviewSettings wordCards={reviewLevel === 'word'} />}
           enableRevealModes
-          getCardWordCount={getCardWordCount}
+          getHifzPrompt={getHifzPrompt}
           getCardAyahRef={getCardAyahRef}
-          getCardRecitationWords={getCardRecitationWords}
           defaultAnswerMode={showHiddenWordsPreview ? 'bottom' : 'inline'}
           answerModeOptions={showHiddenWordsPreview ? ['inline', 'bottom'] : ['inline']}
           renderAnswer={showHiddenWordsPreview ? ((card) => card.type === 'tahfeez-word' ? (
             <div className="text-center font-arabic text-lg text-foreground">{String(card.meta.wordText || '')}</div>
           ) : null) : undefined}
-          renderCard={(card, answerRevealed, _mode, revealState) => (
-            <TahfeezReviewCardContent card={card} answerRevealed={answerRevealed} revealState={revealState} renderPageWithBlanks={renderPageWithBlanks} />
-          )}
+          renderCard={(_card, _revealed, _mode, state) =>
+            state?.prompt?.pages.length
+              ? <TahfeezReviewCardContent state={state} pageMap={pageMap} />
+              : <p role="alert" className="p-4">تعذّر تحميل كلمات المراجعة لهذه البطاقة.</p>}
 
         />
       </div>
@@ -302,7 +253,7 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
       currentPage={currentPage}
       onStartSession={handleStartSession}
       onSelectPage={onNavigateToPage}
-      extraSettings={<TahfeezSessionReviewSettings />}
+      extraSettings={<TahfeezSessionReviewSettings wordCards={reviewLevel === 'word'} />}
       cardTypeFilter={srsType}
       onAutoGenerateCards={handleAutoGenerate}
       getMissingCardCount={getMissingCardCount}
@@ -350,62 +301,63 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
   );
 }
 
-function TahfeezReviewCardContent({ card, answerRevealed, revealState, renderPageWithBlanks }: {
-  card: SRSCard; answerRevealed: boolean; revealState?: CardRevealState;
-  renderPageWithBlanks: (page: number, blankedKeys: string[], card: SRSCard, revealState?: CardRevealState) => React.ReactNode;
+function TahfeezReviewCardContent({ state, pageMap }: {
+  state: CardRevealState;
+  pageMap: Map<number, QuranPage>;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const { prompt, full, revealedWords } = state;
 
+  // Follow the next hidden word only when necessary. In particular don't jump
+  // back to the first verse while the student is reading on a second page.
   useEffect(() => {
-    if (!rootRef.current) return;
-    scrollContainerRef.current = rootRef.current.closest<HTMLElement>('[data-review-scroll-container="true"]');
-  }, []);
-
-  const scrollToCenter = useCallback((target: HTMLElement) => {
-    const scrollParent = scrollContainerRef.current;
-    if (!scrollParent) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
-    const parentRect = scrollParent.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    // Account for bottom bar
-    const parent = scrollParent.parentElement;
-    let bottomBarH = 120;
-    if (parent) {
-      let h = 0;
-      for (let i = parent.children.length - 1; i >= 0; i--) {
-        if (parent.children[i] === scrollParent) break;
-        h += (parent.children[i] as HTMLElement).getBoundingClientRect().height;
-      }
-      bottomBarH = Math.max(h, 80);
-    }
-    const usableHeight = parentRect.height - bottomBarH;
-    const idealCenter = usableHeight * 0.4;
-    const nextTop = scrollParent.scrollTop + (targetRect.top - parentRect.top) - idealCenter + (targetRect.height / 2);
-    scrollParent.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
-  }, []);
-
-  useEffect(() => {
-    const doScroll = () => {
-      if (!rootRef.current) return;
-      const target = answerRevealed
-        ? rootRef.current.querySelector<HTMLElement>('[data-revealed-ayah], [data-revealed-word], [data-blanked="true"]')
-        : rootRef.current.querySelector<HTMLElement>('[data-blanked="true"], .tahfeez-blank, [style*="visibility: hidden"]');
+    const root = rootRef.current;
+    const scroller = root?.closest<HTMLElement>('[data-review-scroll-container="true"]');
+    if (!root || !scroller) return;
+    const follow = () => {
+      const shown = root.querySelectorAll<HTMLElement>('[data-revealed-word], [data-revealed-ayah]');
+      const target = root.querySelector<HTMLElement>('[data-blanked="true"]') ??
+        shown[full && revealedWords > 0 ? shown.length - 1 : 0];
       if (!target) return;
-      scrollToCenter(target);
+      const frame = scroller.getBoundingClientRect();
+      const bounds = target.getBoundingClientRect();
+      if (bounds.top >= frame.top + 6 && bounds.bottom <= frame.bottom - 10) return;
+      const top = scroller.scrollTop + bounds.top - frame.top - frame.height * 0.35;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: revealedWords ? 'smooth' : 'auto' });
     };
-    const t1 = setTimeout(doScroll, 150);
-    const t2 = setTimeout(doScroll, 500);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [card.contentKey, card.id, answerRevealed, scrollToCenter]);
-
-  // While a word-by-word reveal is in progress the ayah stays "blanked" so the
-  // page renderer can uncover only the words revealed so far.
-  const partialReveal = answerRevealed && !!revealState && revealState.mode !== 'smart' && !revealState.full;
-  const blanked = answerRevealed && !partialReveal ? [] : [card.contentKey];
+    const animation = requestAnimationFrame(follow);
+    const settled = setTimeout(follow, 350);
+    return () => { cancelAnimationFrame(animation); clearTimeout(settled); };
+  }, [prompt?.key, full, revealedWords]);
 
   return (
-    <div ref={rootRef} className="h-full min-h-full p-2 pb-4">
-      {renderPageWithBlanks(card.page, blanked, card, answerRevealed ? revealState : undefined)}
+    <div ref={rootRef} className="min-h-full p-2 pb-4 space-y-3">
+      {prompt?.pages.map(part => {
+        const page = pageMap.get(part.page);
+        if (!page) return null;
+        const whole = part.wholeAyahIds.length > 0;
+        const visible = visibleHifzKeys(part, full ? prompt.words.length : revealedWords);
+        return (
+          <section key={part.page} data-review-page={part.page} data-visible-words={visible.size}>
+            <TahfeezQuizView
+              reviewPage
+              page={page}
+              quizSource="auto"
+              storedItems={[]}
+              autoBlankMode="ayah-count"
+              waqfCombinedModes={[]}
+              blankCount={0}
+              ayahCount={part.wholeAyahIds.length || 1}
+              activeBlankKey={null}
+              revealedKeys={visible}
+              showAll={false}
+              forceBlankedKeys={whole ? undefined : part.keys}
+              forceAyahIds={whole ? part.wholeAyahIds : undefined}
+              revealedAyahIds={whole && full ? part.wholeAyahIds : undefined}
+            />
+          </section>
+        );
+      })}
     </div>
   );
 }

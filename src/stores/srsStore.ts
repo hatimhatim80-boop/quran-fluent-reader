@@ -145,6 +145,7 @@ interface SRSState {
   removeTag: (id: string, tag: string) => void;
 
   rateCard: (id: string, rating: SRSRating, manualInterval?: number) => void;
+  rateCards: (ids: readonly string[], rating: SRSRating, manualInterval?: number) => void;
 
   getDueCards: (type?: SRSCard['type'], maxCount?: number, pageFilter?: number[]) => SRSCard[];
   getDueCount: (type?: SRSCard['type'], pageFilter?: number[]) => number;
@@ -236,45 +237,30 @@ export const useSRSStore = create<SRSState>()(
         });
       },
 
-      rateCard: (id, rating, manualInterval) => {
-        const cards = get().cards;
-        const idx = cards.findIndex(c => c.id === id);
-        if (idx < 0) return;
-        const card = cards[idx];
+      rateCard: (id, rating, manualInterval) => get().rateCards([id], rating, manualInterval),
 
-        let updates: Pick<SRSCard, 'easeFactor' | 'interval' | 'repetitions' | 'nextReview' | 'lastReview'>;
-
-        if (manualInterval !== undefined) {
-          const now = Date.now();
-          updates = {
-            ...sm2(card, rating),
-            interval: manualInterval,
-            nextReview: now + manualInterval * 24 * 60 * 60 * 1000,
-            lastReview: now,
+      // Keep per-verse scheduling and logs. A grouped answer uses one store
+      // write, and all manual intervals start at the very same timestamp.
+      rateCards: (ids, rating, manualInterval) => {
+        const unique = new Set(ids);
+        const now = Date.now();
+        const logs: SRSReviewLog[] = [];
+        const cards = get().cards.map(card => {
+          if (!unique.delete(card.id)) return card;
+          const updates = sm2(card, rating);
+          if (manualInterval !== undefined) {
+            updates.interval = manualInterval;
+            updates.nextReview = now + manualInterval * 86400000;
+            updates.lastReview = now;
+          }
+          logs.push({ cardId: card.id, rating, timestamp: now, prevInterval: card.interval, newInterval: updates.interval });
+          return {
+            ...card, ...updates,
+            successCount: (card.successCount || 0) + (rating >= 3 ? 1 : 0),
+            failCount: (card.failCount || 0) + (rating < 3 ? 1 : 0),
           };
-        } else {
-          updates = sm2(card, rating);
-        }
-
-        const log: SRSReviewLog = {
-          cardId: id,
-          rating,
-          timestamp: Date.now(),
-          prevInterval: card.interval,
-          newInterval: updates.interval,
-        };
-
-        const newCards = [...cards];
-        newCards[idx] = {
-          ...card,
-          ...updates,
-          successCount: (card.successCount || 0) + (rating >= 3 ? 1 : 0),
-          failCount: (card.failCount || 0) + (rating < 3 ? 1 : 0),
-        };
-        set({
-          cards: newCards,
-          reviewLogs: [...get().reviewLogs, log],
         });
+        if (logs.length) set({ cards, reviewLogs: [...get().reviewLogs, ...logs] });
       },
 
       getDueCards: (type, maxCount, pageFilter) => {

@@ -8,7 +8,7 @@
  * - Arabic normalization and a small fuzzy tolerance absorb ordinary
  *   speech-recognition variation without changing the expected order.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { normalizeArabic } from '@/utils/quranParser';
 import { useSpeech, openNativeAppSettings } from '@/hooks/useSpeech';
 import { dictateInAndroid } from '@/services/speechRecognition';
@@ -55,25 +55,6 @@ function normalizeWord(text: string): string {
   return normalizeArabic(text, 'aggressive').replace(/\s+/g, '');
 }
 
-function levenshtein(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  if (Math.abs(m - n) > 2) return 99;
-  const row = Array.from({ length: m + 1 }, (_, i) => i);
-  for (let j = 1; j <= n; j += 1) {
-    let previous = row[0];
-    row[0] = j;
-    for (let i = 1; i <= m; i += 1) {
-      const current = row[i];
-      row[i] = a[i - 1] === b[j - 1]
-        ? previous
-        : Math.min(previous, row[i], row[i - 1]) + 1;
-      previous = current;
-    }
-  }
-  return row[m];
-}
-
 function matchesWord(expected: string, spoken: string): boolean {
   const target = normalizeWord(expected);
   const heard = normalizeWord(spoken);
@@ -83,8 +64,16 @@ function matchesWord(expected: string, spoken: string): boolean {
   // Uthmani miniature alif is not always written in ordinary dictation.
   if (expected.includes('ٰ') && normalizeWord(expected.replace(/ٰ/g, 'ا')) === heard) return true;
   if (target.length >= 4 && /^(و|ف)/.test(target) && heard === target.slice(1)) return true;
-  // Do not turn short, distinct words such as "لا" and "ما" into matches.
-  return Math.min(target.length, heard.length) >= 5 && levenshtein(heard, target) <= 1;
+  // Do not reveal a different Quran word on a one-letter substitution
+  // (e.g. عليما / عظيما). Allow common differences in written long vowels.
+  const longer = target.length > heard.length ? target : heard;
+  const shorter = target.length > heard.length ? heard : target;
+  if (shorter.length >= 4 && longer.length === shorter.length + 1) {
+    for (let i = 1; i < longer.length; i++) {
+      if (longer[i] === 'ا' && longer.slice(0, i) + longer.slice(i + 1) === shorter) return true;
+    }
+  }
+  return false;
 }
 
 export function useRecitationAnswer({
@@ -137,6 +126,21 @@ export function useRecitationAnswer({
     setLastHeard('');
     setLocalError(null);
   }, [clearMismatchTimer, makeInitialStates]);
+
+  // A new microphone turn may start half-way through a passage. Keep the
+  // matched prefix but forget the prior turn's recognizer cursor.
+  const prepareTurn = useCallback(() => {
+    if (!positionRef.current || positionRef.current >= wordsRef.current.length) {
+      resetState();
+      return;
+    }
+    clearMismatchTimer();
+    lastTranscriptRef.current = '';
+    lastConsumedTokenIdxRef.current = 0;
+    consumedTranscriptPrefixRef.current = '';
+    setLastHeard('');
+    setLocalError(null);
+  }, [clearMismatchTimer, resetState]);
 
   const handleTranscript = useCallback((heard: string) => {
     if (!activeRef.current || !enabledRef.current || !heard.trim()) return;
@@ -244,7 +248,7 @@ export function useRecitationAnswer({
 
   const wordSignature = (cardKey ?? '') + '\u0000' + words.join('\u0001');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     attempt.current++;
     inDialog.current = false;
     activeRef.current = false;
@@ -273,12 +277,12 @@ export function useRecitationAnswer({
     await speech.stop();
     if (ticket !== attempt.current || !enabledRef.current) return false;
     inDialog.current = false;
-    resetState();
+    prepareTurn();
     setStatus('starting');
     activeRef.current = true;
 
     const started = await speech.start('ar-SA', {
-      contextualStrings: wordsRef.current.slice(0, 300),
+      contextualStrings: wordsRef.current.slice(positionRef.current, positionRef.current + 300),
     });
     if (ticket !== attempt.current || !activeRef.current) return false;
     if (!started) {
@@ -288,7 +292,7 @@ export function useRecitationAnswer({
     }
     setStatus('listening');
     return true;
-  }, [resetState, speech.isSupported, speech.start, speech.stop]);
+  }, [prepareTurn, speech.isSupported, speech.start, speech.stop]);
 
   // A normal Stop requests the final Android result. A new card or a
   // manual reveal invalidates the attempt instead of scoring a late result.
@@ -321,7 +325,7 @@ export function useRecitationAnswer({
     if (ticket !== attempt.current || !enabledRef.current) return;
     inDialog.current = true;
     activeRef.current = true;
-    resetState();
+    prepareTurn();
     setStatus('starting');
     try {
       const result = await dictateInAndroid();
@@ -342,7 +346,7 @@ export function useRecitationAnswer({
         inDialog.current = false;
       }
     }
-  }, [speech.stop, resetState, handleTranscript]);
+  }, [speech.stop, prepareTurn, handleTranscript]);
 
   useEffect(() => {
     if (!enabled) {

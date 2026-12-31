@@ -68,6 +68,7 @@ interface TahfeezQuizViewProps {
   forceAyahIndices?: number[];
   /** Stable ayah IDs already revealed — triggers ayah-revealed highlight */
   revealedAyahIds?: string[];
+  reviewPage?: boolean;
 }
 
 function isSurahHeader(line: string): boolean {
@@ -114,6 +115,7 @@ export function TahfeezQuizView({
   forceAyahIds,
   forceAyahIndices,
   revealedAyahIds,
+  reviewPage = false,
 }: TahfeezQuizViewProps) {
   const { dotScale } = useTahfeezStore();
   const waqfDisplayMode = useTahfeezStore(s => s.waqfDisplayMode);
@@ -519,6 +521,9 @@ export function TahfeezQuizView({
   }, [ayahGroups, blankedKeys]);
 
   React.useEffect(() => {
+    // A group can render multiple pages. Only the standalone quiz consumes
+    // this legacy DOM relay, and it must never read another page's keys.
+    if (reviewPage) return;
     const el = document.getElementById('tahfeez-blanked-keys');
     if (el) {
       el.setAttribute('data-keys', JSON.stringify(blankedKeysList));
@@ -948,7 +953,7 @@ export function TahfeezQuizView({
 
   return (
     <div ref={autoFlowRef} className="page-frame p-4 sm:p-6" style={{ ...pageFrameStyle, ...(isAutoFlow15 ? { aspectRatio: '3 / 4.2', overflow: 'hidden' } : {}) }} dir={textDirection}>
-      <div id="tahfeez-blanked-keys" className="hidden" />
+      {!reviewPage && <div id="tahfeez-blanked-keys" className="hidden" />}
       {/* Debug panel removed — data retained in console only */}
       <div className="flex justify-center mb-5">
         <span className="bg-secondary/80 text-secondary-foreground px-4 py-1.5 rounded-full text-sm font-arabic shadow-sm">
