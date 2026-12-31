@@ -602,6 +602,12 @@ export function TahfeezQuizView({
   }, [activeBlankKey, inlineMCQFeedback, onInlineMCQAnswer]);
 
   // Render
+  // The default web Hafs face is hosted externally. Use the complete
+  // bundled face for review, including alef wasla and the rub el hizb mark.
+  // Keep the user's explicitly selected alternative fonts.
+  const bundledReviewFont = reviewPage && (!settings.fonts.fontFamily ||
+    settings.fonts.fontFamily === 'uthmanicHafs' || settings.fonts.fontFamily === 'uthman' ||
+    settings.fonts.fontFamily === 'uthmanicHafs22');
   const renderedContent = useMemo(() => {
     const elements: React.ReactNode[] = [];
 
@@ -701,7 +707,7 @@ export function TahfeezQuizView({
               data-revealed-ayah={shouldShowAsRevealedAyah || undefined}
               style={{
                 display: 'inline-block', position: 'relative', unicodeBidi: 'isolate',
-                whiteSpace: 'nowrap', verticalAlign: 'baseline', fontWeight: 600,
+                whiteSpace: 'nowrap', verticalAlign: 'baseline', fontWeight: bundledReviewFont ? 400 : 600,
                 paddingInline: '0.1em', marginInline: '0.06em', borderRadius: '0.18em',
                 color: shouldHide ? 'inherit' : palette.color,
                 backgroundColor: !shouldHide && decoration === 'background' ? palette.bg : undefined,
@@ -878,8 +884,16 @@ export function TahfeezQuizView({
 
     return isLines15 
       ? <div className="quran-lines-container">{elements}</div>
-      : <div className="quran-page">{elements}</div>;
-  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg, reviewContextKeys, reviewContextClass, reviewPage, dotScale, waqfDisplayMode]);
+      : <div
+          className="quran-page"
+          lang={reviewPage ? 'ar' : undefined}
+          style={bundledReviewFont ? {
+            fontFamily: '"UthmanicHafs22", "Amiri Quran", serif',
+            fontWeight: 400, fontSynthesis: 'none', letterSpacing: 'normal',
+            fontSize: 'max(1.25rem, var(--quran-font-size, 1.25rem))',
+          } : undefined}
+        >{elements}</div>;
+  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg, reviewContextKeys, reviewContextClass, reviewPage, bundledReviewFont, dotScale, waqfDisplayMode]);
 
 
   // Auto-scroll active blank into view — minimal scroll, only when needed

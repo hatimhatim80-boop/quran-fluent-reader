@@ -60,6 +60,40 @@ const verifyLayout = async (count, expected) => {
   console.log('VISIBLE',count,result.filter(t=>t.visible).map(t=>t.text).join(' '));
   return result.map(t=>[Math.round(t.x),Math.round(t.width)]);
 };
+// A nonempty span may still contain no painted letters when the
+// platform is missing Quran glyphs. Verify ink inside every revealed word.
+const verifyInk = async (name, count) => {
+  const shot = readFileSync('checks/' + name + '.png').toString('base64');
+  const result = await page.evaluate(async png => {
+    const view = document.querySelector('[data-testid="review-live"]');
+    const words = [...view.querySelectorAll('[data-revealed-word="true"] [data-review-text]')];
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(image, 0, 0);
+    const scale = canvas.width / window.innerWidth;
+    return words.map(text => {
+      const box = text.getBoundingClientRect();
+      const pixel = ctx.getImageData(Math.floor(box.left*scale), Math.floor(box.top*scale),
+        Math.max(1,Math.floor(box.width*scale)), Math.max(1,Math.floor(box.height*scale))).data;
+      let ink=0;
+      for(let j=0; j<pixel.length; j+=4) {
+        if (pixel[j]<150 && pixel[j+1]>pixel[j]+22 && pixel[j+1]<199 && pixel[j+3]===255) ink++;
+      }
+      return {text:text.textContent,ink,width:Math.round(box.width),font:getComputedStyle(text).fontFamily};
+    });
+  },shot);
+  assert.equal(result.length,count);
+  console.log('PAINT',name,result.map(w=>w.text+'='+w.ink).join(' '));
+  for (const word of result) {
+    assert.ok(word.font.includes('UthmanicHafs22'),JSON.stringify(word));
+    assert.ok(word.ink >= 4, 'No visible letters in ' + JSON.stringify(word));
+  }
+};
 const assertCard = async (p, index) => {
   await test('review-live').waitFor();
   assert.equal(await test('review-live').getAttribute('data-page'), String(p));
@@ -84,6 +118,10 @@ try {
       abort(){ this.onend?.(); }
     };
   });
+  // Confirm review works without downloaded fonts or CDN access.
+  await page.route('https://**/*', route =>
+    route.request().resourceType() === 'font' || route.request().url().includes('cdn.jsdelivr.net')
+      ? route.abort() : route.continue());
   await page.goto(base + '/sessions');
   await btn('جلسة جديدة').click();
   const dialog = page.getByRole('dialog');
@@ -118,6 +156,11 @@ try {
   await waitWords(0, 28);
   assert.equal(await test('review-live').getAttribute('data-passage-size'), '2');
   await test('recite-answer').waitFor();
+  const face = await page.evaluate(async () => {
+    const loaded=await document.fonts.load('400 20px "UthmanicHafs22"','۞لَّا ٱللَّهُ ٱلۡجَهۡرَ');
+    return loaded.some(font=>font.status==='loaded');
+  });
+  assert.equal(face,true);
   await snap('02-card');
   console.log('PASS Juz 6 starts on page 102, verse index 0');
   await test('recite-answer').click();
@@ -147,16 +190,20 @@ try {
   await page.waitForTimeout(2300);
   assert.deepEqual(await verifyLayout(4,expected),empty);
   await snap('03-progress');
+  await verifyInk('03-progress',4);
   await transcript(first);
   await waitWords(14, 14);
   await page.waitForTimeout(450);
   assert.deepEqual(await verifyLayout(14,expected),empty);
   await snap('04-first-ayah');
+  await verifyInk('04-first-ayah',14);
   await transcript(first + ' إن تبدوا خيرا');
   await waitWords(17, 11);
   await page.waitForTimeout(450);
   assert.deepEqual(await verifyLayout(17,expected),empty);
   await snap('05-second-ayah');
+  await verifyInk('05-second-ayah',17);
+  console.log('PASS Arabic glyphs painted in every revealed slot, CDN blocked');
   console.log('PASS Arabic text, foreground visibility, stable positions and non-overlap in the packed review screen');
   await test('recite-answer').click();
   await btn('متابعة التسميع').waitFor();
