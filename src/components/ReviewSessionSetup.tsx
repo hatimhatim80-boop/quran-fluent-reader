@@ -30,6 +30,8 @@ interface ReviewSessionSetupProps {
   autoResume?: boolean;
   /** Select cards for a meaning quiz without creating a second review-session record. */
   selectionOnly?: boolean;
+  /** Builds a scope-aware default name for a new session; never renames a saved one. */
+  getDefaultSessionName?: (scope: SRSScope) => Promise<string | null | undefined> | string | null | undefined;
   sourceReady?: boolean;
   isCardUsable?: (card: SRSCard) => boolean;
   getMissingCardCount?: (pages: number[]) => number;
@@ -72,6 +74,7 @@ export function ReviewSessionSetup({
   allowInlineResume = true,
   autoResume = true,
   selectionOnly = false,
+  getDefaultSessionName,
   sourceReady = true,
   isCardUsable,
   getMissingCardCount,
@@ -216,7 +219,15 @@ export function ReviewSessionSetup({
       if (effectiveMaxCount <= 0) { setStartError('أدخل عدداً صحيحاً أكبر من صفر.'); return; }
 
     const selected = pool.slice(0, effectiveMaxCount);
-    const name = sessionName.trim() || `${portal === 'ghareeb' ? 'غريب' : 'تحفيظ'} — ${new Date().toLocaleDateString('ar-SA')}`;
+    let generatedName = '';
+    if (!sessionName.trim() && !linkedReviewSession && getDefaultSessionName) {
+      try {
+        generatedName = (await getDefaultSessionName(scope))?.trim() || '';
+      } catch {
+        // A title is helpful but must never block creation of the review session.
+      }
+    }
+    const name = sessionName.trim() || generatedName || linkedReviewSession?.name || `${portal === 'ghareeb' ? 'غريب' : 'تحفيظ'} — ${new Date().toLocaleDateString('ar-SA')}`;
 
     if(selectionOnly){onStartSession(selected,'',name);return;}
     const firstPage = selected[0]?.page ?? currentPage;
@@ -333,7 +344,7 @@ export function ReviewSessionSetup({
       startingRef.current = false;
       setStarting(false);
     }
-  }, [selectionOnly, canStart, filterConfig, shouldGenerate, missingCount, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession]);
+  }, [selectionOnly, canStart, filterConfig, shouldGenerate, missingCount, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession, getDefaultSessionName]);
 
 
   const handleResume = useCallback((session: ReviewSessionMeta) => {

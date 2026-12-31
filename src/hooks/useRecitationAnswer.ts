@@ -4,7 +4,7 @@
  * It deliberately follows the working Study Noor method:
  * - Arabic speech is continuous and cumulative.
  * - Only the next expected word is accepted.
- * - A single transcript update cannot auto-fill several gaps.
+ * - A transcript update may advance through several consecutive expected words.
  * - Arabic normalization and a small fuzzy tolerance absorb ordinary
  *   speech-recognition variation without changing the expected order.
  */
@@ -154,8 +154,7 @@ export function useRecitationAnswer({
     setLastHeard(heard);
 
     const currentPosition = positionRef.current;
-    const expected = wordsRef.current[currentPosition];
-    if (!expected) return;
+    if (!wordsRef.current[currentPosition]) return;
 
     const heardTokens = heardNormalized.split(/\s+/).filter(Boolean);
     if (heardTokens.length === 0) return;
@@ -170,45 +169,58 @@ export function useRecitationAnswer({
       ? Math.min(Math.max(0, lastConsumedTokenIdxRef.current), heardTokens.length)
       : 0;
 
-    let matched = false;
-    let matchedTokenIndex = -1;
-    for (let index = startIndex; index < heardTokens.length; index += 1) {
-      if (matchesWord(expected, heardTokens[index])) {
-        matched = true;
-        matchedTokenIndex = index;
-        break;
+    // Consume every consecutive expected word present in this update. This is
+    // important when a native final result contains several hidden words at
+    // once; stopping after the first word would leave a correct answer stuck.
+    const findMatch = (expected: string, previousExpected: string, fromIndex: number): number => {
+      for (let index = fromIndex; index < heardTokens.length; index += 1) {
+        let matchedTokenIndex = -1;
+        if (matchesWord(expected, heardTokens[index])) {
+          matchedTokenIndex = index;
+        } else if (index + 1 < heardTokens.length &&
+            matchesWord(expected, heardTokens[index] + heardTokens[index + 1])) {
+          matchedTokenIndex = index + 1;
+        }
+        if (matchedTokenIndex < 0) continue;
+
+        const matchedToken = heardTokens[matchedTokenIndex];
+        // Do not advance when the recognizer is merely repeating the previous
+        // word while the student has not yet said the current one.
+        if (previousExpected && matchedToken) {
+          const previousNormalized = normalizeWord(previousExpected);
+          const currentNormalized = normalizeWord(expected);
+          if (matchesWord(previousExpected, matchedToken) &&
+              levenshtein(previousNormalized, currentNormalized) > 1) {
+            continue;
+          }
+        }
+        return matchedTokenIndex;
       }
-      if (index + 1 < heardTokens.length &&
-          matchesWord(expected, heardTokens[index] + heardTokens[index + 1])) {
-        matched = true;
-        matchedTokenIndex = index + 1;
-        break;
-      }
+      return -1;
+    };
+
+    let nextPosition = currentPosition;
+    let searchIndex = startIndex;
+    let lastMatchedTokenIndex = -1;
+    while (nextPosition < wordsRef.current.length) {
+      const expected = wordsRef.current[nextPosition];
+      const previousExpected = nextPosition > 0 ? wordsRef.current[nextPosition - 1] : '';
+      const matchedTokenIndex = findMatch(expected, previousExpected, searchIndex);
+      if (matchedTokenIndex < 0) break;
+      lastMatchedTokenIndex = matchedTokenIndex;
+      searchIndex = matchedTokenIndex + 1;
+      nextPosition += 1;
     }
 
-    const matchedToken = matchedTokenIndex >= 0 ? heardTokens[matchedTokenIndex] : '';
-    const previousExpected = currentPosition > 0 ? wordsRef.current[currentPosition - 1] : '';
-    // Do not advance when the recognizer is merely repeating the previous
-    // word while the student has not yet said the current one.
-    if (matched && previousExpected && matchedToken) {
-      const previousNormalized = normalizeWord(previousExpected);
-      const currentNormalized = normalizeWord(expected);
-      if (matchesWord(previousExpected, matchedToken) &&
-          levenshtein(previousNormalized, currentNormalized) > 1) {
-        matched = false;
-      }
-    }
-
-    if (matched) {
+    if (lastMatchedTokenIndex >= 0) {
       clearMismatchTimer();
-      lastConsumedTokenIdxRef.current = matchedTokenIndex + 1;
-      consumedTranscriptPrefixRef.current = heardTokens.slice(0, matchedTokenIndex + 1).join(' ');
+      lastConsumedTokenIdxRef.current = lastMatchedTokenIndex + 1;
+      consumedTranscriptPrefixRef.current = heardTokens.slice(0, lastMatchedTokenIndex + 1).join(' ');
 
-      const nextPosition = currentPosition + 1;
       positionRef.current = nextPosition;
       setWordStates(previous => {
         const next = [...previous];
-        next[currentPosition] = 'correct';
+        for (let index = currentPosition; index < nextPosition; index += 1) next[index] = 'correct';
         if (nextPosition < wordsRef.current.length) next[nextPosition] = 'current';
         return next;
       });
