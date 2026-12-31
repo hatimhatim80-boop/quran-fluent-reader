@@ -51,8 +51,9 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
         <div className="flex flex-wrap gap-1.5">
           <Button
             variant={reviewMode === 'ayah' ? 'default' : 'outline'}
+            aria-pressed={reviewMode === 'ayah'}
             size="sm"
-            className="text-[11px] h-7 px-2.5"
+            className="text-[11px] h-7 px-2.5 transition-none"
             onClick={() => {
               setReviewMode('ayah');
               applyAyahCountMode();
@@ -62,8 +63,9 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
           </Button>
           <Button
             variant={reviewMode === 'word' ? 'default' : 'outline'}
+            aria-pressed={reviewMode === 'word'}
             size="sm"
-            className="text-[11px] h-7 px-2.5"
+            className="text-[11px] h-7 px-2.5 transition-none"
             onClick={() => {
               setReviewMode('word');
               applyAyahCountMode();
@@ -73,8 +75,9 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
           </Button>
           <Button
             variant={reviewMode === 'mixed' ? 'default' : 'outline'}
+            aria-pressed={reviewMode === 'mixed'}
             size="sm"
-            className="text-[11px] h-7 px-2.5"
+            className="text-[11px] h-7 px-2.5 transition-none"
             onClick={() => {
               setReviewMode('mixed');
               applyAyahCountMode();
@@ -100,7 +103,7 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
                 aria-pressed={hiddenAyatCount === n}
                 variant={hiddenAyatCount === n ? 'default' : 'outline'}
                 size="sm"
-                className="text-sm h-9 px-1 min-w-[2rem] flex-1"
+                className="text-sm h-9 px-1 min-w-[2rem] flex-1 transition-none"
                 onClick={() => {
                   setHiddenAyatCount(n);
                   setAyahCount(n);

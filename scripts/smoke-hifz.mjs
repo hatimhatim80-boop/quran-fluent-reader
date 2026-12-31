@@ -24,6 +24,42 @@ const waitWords = async (shown, blanks) => {
       card.querySelectorAll('[data-blanked="true"]').length === remaining;
   }, [shown, blanks]);
 };
+// Check the words the user can actually read, not only the numeric counter.
+const plain = s => s.replace(/[۞ـ\p{M}]/gu, '').replace(/ٱ/g, 'ا');
+const verifyLayout = async (count, expected) => {
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const result = await test('review-live').locator('[data-review-token]').evaluateAll(nodes => nodes.map(box => {
+    const text = box.querySelector('[data-review-text]');
+    const style = getComputedStyle(text);
+    const rect = text.getBoundingClientRect();
+    const frame = box.closest('[data-review-scroll-container]').getBoundingClientRect();
+    const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return {
+      text: text.textContent, hidden: style.visibility === 'hidden',
+      blank: box.dataset.blanked === 'true',
+      visible: text.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}) && style.color !== 'rgba(0, 0, 0, 0)',
+      inFront: box.contains(center),
+      inside: rect.left >= frame.left - 1 && rect.right <= frame.right + 1,
+      x: rect.x, y: rect.y, right: rect.right, width: rect.width, height: rect.height,
+    };
+  }));
+  assert.equal(result.length,expected.length);
+  assert.deepEqual(result.map(r => plain(r.text)),expected);
+  for (const [i, token] of result.entries()) {
+    assert.equal(token.hidden, i >= count);
+    assert.equal(token.blank, i >= count);
+    assert.equal(token.visible, i < count);
+    assert.ok(token.width > 0 && token.height > 0 && token.inside, JSON.stringify(token));
+    if (i < Math.min(count, 4)) assert.ok(token.inFront, 'covered word ' + token.text);
+    for (const other of result.slice(0,i)) {
+      if (Math.abs(other.y-token.y) < 3) {
+        assert.ok(token.right <= other.x + 0.5 || token.x >= other.right - 0.5, 'overlap: ' + token.text + ' / ' + other.text);
+      }
+    }
+  }
+  console.log('VISIBLE',count,result.filter(t=>t.visible).map(t=>t.text).join(' '));
+  return result.map(t=>[Math.round(t.x),Math.round(t.width)]);
+};
 const assertCard = async (p, index) => {
   await test('review-live').waitFor();
   assert.equal(await test('review-live').getAttribute('data-page'), String(p));
@@ -72,6 +108,10 @@ try {
   await test('hide-ayat-2').click();
   assert.equal(await test('hidden-ayah-count').innerText(), '2');
   await test('hide-ayat-2').evaluate(el => el.scrollIntoView({block:'center'}));
+  await page.waitForTimeout(450);
+  assert.equal(await test('hide-ayat-2').getAttribute('aria-pressed'),'true');
+  assert.equal(await test('hide-ayat-1').getAttribute('aria-pressed'),'false');
+  assert.equal(await test('tahfeez-session-review-settings').getByText('إخفاء آيات', {exact:true}).getAttribute('aria-pressed'),'true');
   await snap('02-setup');
   await test('start-review').click();
   await assertCard(102, 0);
@@ -85,6 +125,9 @@ try {
   const first = 'لا يحب الله الجهر بالسوء من القول إلا من ظلم وكان الله سميعا عليما';
   const second = 'إن تبدوا خيرا أو تخفوه أو تعفوا عن سوء فإن الله كان عفوا قديرا';
   const correct = first + ' ' + second;
+  const expected = correct.split(' ');
+  await page.waitForTimeout(400);
+  const empty = await verifyLayout(0,expected);
   await transcript('كلام غير صحيح');
   await page.waitForTimeout(140);
   await waitWords(0, 28);
@@ -102,13 +145,19 @@ try {
   await transcript('لا يحب الله الجهر');
   await waitWords(4, 24);
   await page.waitForTimeout(2300);
+  assert.deepEqual(await verifyLayout(4,expected),empty);
   await snap('03-progress');
   await transcript(first);
   await waitWords(14, 14);
+  await page.waitForTimeout(450);
+  assert.deepEqual(await verifyLayout(14,expected),empty);
   await snap('04-first-ayah');
   await transcript(first + ' إن تبدوا خيرا');
   await waitWords(17, 11);
+  await page.waitForTimeout(450);
+  assert.deepEqual(await verifyLayout(17,expected),empty);
   await snap('05-second-ayah');
+  console.log('PASS Arabic text, foreground visibility, stable positions and non-overlap in the packed review screen');
   await test('recite-answer').click();
   await btn('متابعة التسميع').waitFor();
   await waitWords(17, 11);
