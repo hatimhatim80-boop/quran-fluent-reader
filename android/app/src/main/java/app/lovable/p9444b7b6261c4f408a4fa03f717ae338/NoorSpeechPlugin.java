@@ -299,7 +299,7 @@ public class NoorSpeechPlugin extends Plugin {
         scheduleRestart(continuousReview ? ReviewSpeechPolicy.NEXT_TURN_MS : RESTART_DELAY_MS);
     }
 
-    private void scheduleRestart(int delay) {
+    private void scheduleRestart(long delay) {
         if (!running || restarting) return;
         restarting = true;
         clearWatchdog();
