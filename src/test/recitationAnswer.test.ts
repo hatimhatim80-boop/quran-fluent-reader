@@ -40,6 +40,11 @@ function mountRecitation(words: string[], onComplete: () => void) {
     return null;
   };
   const render = () => root.render(React.createElement(Harness));
+  const emit = () => {
+    const options = speech.start.mock.calls.at(-1)?.[1];
+    options.onRecognitionFrame({alternatives:[speech.transcript],isFinal:false});
+    render();
+  };
   act(() => { render(); });
   cleanups.push(() => act(() => root.unmount()));
   return {
@@ -47,7 +52,7 @@ function mountRecitation(words: string[], onComplete: () => void) {
       if (!current) throw new Error('Hook did not render');
       return current;
     },
-    rerender: render,
+    rerender: emit,
   };
 }
 
@@ -75,7 +80,10 @@ describe('useRecitationAnswer with hidden words', () => {
     await act(async () => {
       expect(await hook.current.start()).toBe(true);
     });
-    expect(speech.start).toHaveBeenCalledWith('ar-SA', { contextualStrings: words });
+    expect(speech.start).toHaveBeenCalledWith('ar-SA', {
+      contextualStrings: expect.arrayContaining(words),
+      onRecognitionFrame: expect.any(Function),
+    });
 
     await act(async () => {
       speech.transcript = 'مهادا';

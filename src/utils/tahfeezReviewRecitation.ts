@@ -26,6 +26,8 @@ export interface HifzPrompt {
   cards: SRSCard[];
   pages: HifzPromptPage[];
   words: string[];
+  /** A token such as هوالذي may only span consecutive words of one ayah. */
+  runs: number[];
   key: string;
 }
 
@@ -70,6 +72,8 @@ export function buildHifzPrompt(
   const cards: SRSCard[] = [];
   const pages: HifzPromptPage[] = [];
   const words: string[] = [];
+  const runs: number[] = [];
+  let run = 0;
   let next: SRSCard | undefined = first;
   while (next && cards.length < count) {
     const card: SRSCard = next;
@@ -84,7 +88,17 @@ export function buildHifzPrompt(
     }
     cards.push(card);
     group.keys.push(...tokens.map(t => t.key));
-    words.push(...tokens.map(t => t.text));
+    const selected = new Set(tokens.map(t => t.key));
+    for (const verse of parsed.ayahGroups) {
+      let consecutive = false;
+      for (const t of verse) {
+        if (!selected.has(t.key)) { consecutive = false; continue; }
+        if (!consecutive) run++;
+        runs.push(run);
+        words.push(t.text);
+        consecutive = true;
+      }
+    }
     const index = Number(card.meta?.ayahIndex);
     if (card.type === 'tahfeez-ayah' && settings.reviewMode === 'ayah') {
       group.wholeAyahIds.push('ayah_' + card.page + '_' + index);
@@ -95,7 +109,7 @@ export function buildHifzPrompt(
   }
   const key = cards.map(c => c.id).join(',') + '|' + settings.reviewMode + '|' +
     pages.map(p => p.page + ':' + p.keys.join(',')).join('|');
-  return { cards, pages, words, key };
+  return { cards, pages, words, runs, key };
 }
 
 export function getTahfeezReviewRecitationWords(

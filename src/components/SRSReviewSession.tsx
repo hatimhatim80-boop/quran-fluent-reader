@@ -454,6 +454,7 @@ export function SRSReviewSession({
   const recitationAllowed = answerMethod === 'both' || answerMethod === 'recitation';
   const recitation = useRecitationAnswer({
     words: recitationWords,
+    runs: prompt?.runs,
     cardKey: promptKey,
     enabled: enableRevealModes && recitationAllowed && !answerRevealed,
   });
@@ -469,6 +470,18 @@ export function SRSReviewSession({
     setAnswerRevealed(true);
     toast.success('اكتمل التسميع');
   }, [finishing, spoken, totalCardWords]);
+  // Keep the text mounted so controls never reset scroll or the cursor.
+  const listeningToReview = !!prompt && recitation.isListening && !answerRevealed && !recitation.error;
+  const [controlsTap, setControlsTap] = useState(0);
+  const showControls = useCallback(() => setControlsTap(n => n + 1), []);
+  const controlsHidden = listeningToReview && !controlsTap && !showSettings && !showIndex;
+  useEffect(() => {
+    if (!listeningToReview) { setControlsTap(0); return; }
+    if (!controlsTap || showSettings || showIndex) return;
+    const timeout = setTimeout(() => setControlsTap(0), 4000);
+    return () => clearTimeout(timeout);
+  }, [listeningToReview, controlsTap, showSettings, showIndex, promptKey]);
+
   const micBusyRef = useRef(micBusy);
   micBusyRef.current = micBusy;
   // The recitation control is offered whenever the card has expected words;
@@ -710,7 +723,16 @@ export function SRSReviewSession({
   return (
     <div className="flex h-full min-h-0 overflow-hidden" dir="rtl" data-testid="review-live"
       data-page={card.page} data-verse-index={card.meta?.ayahIndex} data-revealed={answerRevealed}
-      data-passage-size={passage.length} data-spoken-words={spoken}>
+      data-passage-size={passage.length} data-spoken-words={spoken}
+      data-listening={listeningToReview} data-controls-hidden={controlsHidden}
+      onPointerDownCapture={listeningToReview && !controlsHidden ? showControls : undefined}
+      onClick={controlsHidden ? showControls : undefined}
+      onKeyDown={listeningToReview ? event => {
+        if (event.key === 'Escape' || (controlsHidden && ['Enter',' '].includes(event.key))) {
+          event.preventDefault();
+          showControls();
+        }
+      } : undefined}>
       {/* Card Index */}
       <ReviewCardIndex
         open={showIndex}
@@ -735,6 +757,7 @@ export function SRSReviewSession({
 
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        {!controlsHidden && <>
         {ghareebFocus && <header className="shrink-0 border-b border-border bg-card/80 px-3 pt-2 pb-2 space-y-2 font-arabic">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-primary">مراجعة الغريب</h2>
@@ -834,9 +857,12 @@ export function SRSReviewSession({
           </details>
         )}
 
+        </>}
         {/* Card content — scrollable */}
         <div
           data-review-scroll-container="true"
+          tabIndex={controlsHidden ? 0 : undefined}
+          aria-label={controlsHidden ? 'المصحف، المس لإظهار أزرار التسميع' : undefined}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
           onClick={answerRevealed && wordByWord && activeRevealMode === 'wordByWordManual' && !fullyRevealed ? revealNextWord : undefined}
         >
@@ -849,6 +875,15 @@ export function SRSReviewSession({
 
         </div>
 
+        {controlsHidden ? (
+          <div className="shrink-0 flex gap-2 items-center justify-center px-2 py-2 text-xs font-arabic text-muted-foreground"
+            data-testid="listening-hint" style={{paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))'}}>
+            <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
+            <span className="text-primary font-bold" role="status">{recitation.status === 'try_again' ? 'أعد الكلمة التالية' : 'أستمع'}</span>
+            <bdi dir="ltr" data-testid="recognized-count">{spoken}/{recitation.total}</bdi>
+            <span>المس لإظهار الأزرار</span>
+          </div>
+        ) : <>
         {/* Answer panel (bottom mode) */}
         {answerRevealed && answerMode === 'bottom' && renderAnswer && (
           <div className="border-t border-border bg-accent/30 px-3 py-3 animate-fade-in shrink-0">
@@ -1034,6 +1069,9 @@ export function SRSReviewSession({
                     disabled={finishing || (recitation.status === 'starting' && !recitation.isListening)}
                     onClick={() => {
                       if (recitation.isListening) { void recitation.stop(); return; }
+                      setShowSettings(false);
+                      setShowIndex(false);
+                      setControlsTap(0);
                       stopAudio();
                       void recitation.start();
                     }}
@@ -1199,6 +1237,7 @@ export function SRSReviewSession({
             </div>
           )}
         </div>
+        </>}
       </div>
     </div>
   );

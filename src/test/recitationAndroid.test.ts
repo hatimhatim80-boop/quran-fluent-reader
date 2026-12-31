@@ -132,6 +132,66 @@ describe('Android microphone bridge with simulated Android callbacks', () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
+  it('processes fourteen two-word Android finals across a pause without a new tap', async () => {
+    const second = 'إن تبدوا خيرا أو تخفوه أو تعفوا عن سوء فإن الله كان عفوا قديرا';
+    await render(verse + ' ' + second);
+    await act(async () => { expect(await answer.start()).toBe(true); });
+    expect(mock.plugin.start).toHaveBeenCalledWith(expect.objectContaining({continuousReview:true,language:'ar-SA'}));
+    const tokens = (heard + ' ' + second).split(' ');
+    const final = mock.events.get('segmentResults')!;
+    const state = mock.events.get('listeningState')!;
+    await act(async () => {
+      mock.events.get('partialResults')?.({text:'لا يحب'});
+      final({text:'لا يحب'});
+      state({state:'restarting'});
+      state({state:'restarting'});
+      state({state:'restarting'});
+      state({state:'listening'});
+    });
+    expect(answer.position).toBe(2);
+    expect(answer.isListening).toBe(true);
+    expect(mock.plugin.stop).not.toHaveBeenCalled();
+    await act(async () => {
+      for (let i=2;i<tokens.length;i+=2) {
+        final({text:tokens.slice(i,i+2).join(' ')});
+        if (i===12) state({state:'restarting'});
+      }
+    });
+    expect(answer.position).toBe(28);
+    expect(answer.completed).toBe(true);
+    expect(mock.plugin.start).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a matching alternate and ignores late packets after stop and resume', async () => {
+    await act(async () => { await answer.start(); });
+    const old = mock.events.get('partialResults')!;
+    await act(async () => {
+      old({text:'لا يحب'});
+      old({text:'لا يحب غير', alternatives:['لا يحب غير','لا يحب الله الجهر']});
+    });
+    expect(answer.position).toBe(4);
+    await act(async () => { await answer.stop(); });
+    await act(async () => { await answer.start(); });
+    await act(async () => { old({text:heard}); });
+    expect(answer.position).toBe(4);
+    await act(async () => { mock.events.get('segmentResults')!({text:'بالسوء من القول'}); });
+    expect(answer.position).toBe(7);
+  });
+
+  it('counts repeated words in separate results but not a repeated interim and its final', async () => {
+    await render('دَكًّا دَكًّا');
+    await act(async () => { await answer.start(); });
+    await act(async () => {
+      mock.events.get('partialResults')!({text:'دكا'});
+      mock.events.get('partialResults')!({text:'دكا'});
+      mock.events.get('segmentResults')!({text:'دكا'});
+    });
+    expect(answer.position).toBe(1);
+    await act(async () => { mock.events.get('segmentResults')!({text:'دكا'}); });
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a delayed result after the expected words change', async () => {
     let finish!: (value: {text: string}) => void;
     mock.plugin.dictate.mockImplementation(() => new Promise(resolve => {finish = resolve;}));

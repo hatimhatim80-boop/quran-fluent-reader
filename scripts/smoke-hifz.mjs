@@ -14,6 +14,23 @@ const snap = async name => page.screenshot({path:'checks/' + name + '.png', time
 const btn = name => page.getByRole('button', {name, exact:true}).first();
 const test = name => page.getByTestId(name).first();
 const transcript = text => page.evaluate(value => window.testSpeech.onresult({results:[[{transcript:value}]]}), text);
+const hiddenControls = async () => {
+  await page.locator('[data-testid="review-live"][data-listening="true"][data-controls-hidden="true"]').waitFor();
+  await test('listening-hint').waitFor();
+  assert.equal(await test('review-live').locator('button:visible').count(),0);
+};
+const showControls = async () => {
+  await page.locator('[data-review-scroll-container]').tap({position:{x:140,y:124}});
+  await btn('إيقاف التسميع').waitFor();
+  assert.equal(await test('review-live').getAttribute('data-listening'),'true');
+  await page.locator('button[title="إعدادات الجلسة"]').first().waitFor();
+  await page.locator('button[title="تصفير وقت الجلسة"]').first().waitFor();
+};
+const segment = text => page.evaluate(value => {
+  const match=[{transcript:value}];
+  match.isFinal=true;
+  window.testSpeech.onresult({resultIndex:0, results:[match]});
+}, text);
 const opening = JSON.parse(readFileSync('src/data/reviewBoundaries.json', 'utf8')).openings[10];
 const title = opening + ' — الجزء 6';
 const waitWords = async (shown, blanks) => {
@@ -164,7 +181,7 @@ try {
   await snap('02-card');
   console.log('PASS Juz 6 starts on page 102, verse index 0');
   await test('recite-answer').click();
-  await btn('إيقاف التسميع').waitFor();
+  await hiddenControls();
   const first = 'لا يحب الله الجهر بالسوء من القول إلا من ظلم وكان الله سميعا عليما';
   const second = 'إن تبدوا خيرا أو تخفوه أو تعفوا عن سوء فإن الله كان عفوا قديرا';
   const correct = first + ' ' + second;
@@ -178,6 +195,13 @@ try {
   await waitWords(1, 27);
   await transcript('لا يحب');
   await waitWords(2, 26);
+  await hiddenControls();
+  await showControls();
+  await waitWords(2,26);
+  await snap('03-touch-controls');
+  await hiddenControls();
+  await waitWords(2,26);
+  console.log('PASS tap brings all controls back, idle hides them again without revealing or stopping');
   await transcript('لا يحب الله');
   await waitWords(3, 25);
   await transcript('لا يحب الله القول بالسوء');
@@ -205,11 +229,12 @@ try {
   await verifyInk('05-second-ayah',17);
   console.log('PASS Arabic glyphs painted in every revealed slot, CDN blocked');
   console.log('PASS Arabic text, foreground visibility, stable positions and non-overlap in the packed review screen');
+  await showControls();
   await test('recite-answer').click();
   await btn('متابعة التسميع').waitFor();
   await waitWords(17, 11);
   await btn('متابعة التسميع').click();
-  await btn('إيقاف التسميع').waitFor();
+  await hiddenControls();
   await transcript(second.split(' ').slice(3).join(' '));
   await page.locator('[data-revealed="true"]').waitFor();
   assert.equal(await page.locator('[data-revealed-ayah="true"]').count(), 28);
@@ -223,8 +248,18 @@ try {
   await waitWords(0, 28);
   console.log('PASS title and two-verse setting survived reload, spoken answers reset');
   await test('recite-answer').click();
-  await btn('إيقاف التسميع').waitFor();
-  await transcript(correct);
+  await hiddenControls();
+  for (let i=0; i<expected.length; i+=2) {
+    await segment(expected.slice(i,i+2).join(' '));
+    if (i<26) await waitWords(i+2,26-i);
+    if (i===0 || i===12) {
+      await page.evaluate(() => { window.oldSpeech=window.testSpeech; window.testSpeech.onend(); });
+      await page.waitForFunction(()=>window.testSpeech!==window.oldSpeech);
+      await hiddenControls();
+      await waitWords(i+2,26-i);
+    }
+  }
+  console.log('PASS fourteen two-word segments, including a recognizer restart after word 2 and across ayahs');
   await page.locator('[data-revealed="true"]').waitFor();
   await btn('مدد مراجعة أطول').click();
   await btn('يوم').click();
@@ -244,7 +279,7 @@ try {
   await settings.click();
   await waitWords(0, 3);
   await test('recite-answer').click();
-  await btn('إيقاف التسميع').waitFor();
+  await hiddenControls();
   await transcript('إن');
   await waitWords(1, 2);
   await transcript('إن الذين');

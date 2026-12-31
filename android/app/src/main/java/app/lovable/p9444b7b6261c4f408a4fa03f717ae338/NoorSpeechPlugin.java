@@ -52,6 +52,9 @@ public class NoorSpeechPlugin extends Plugin {
     private boolean running = false;
     private int generation = 0;
     private int silentTurns = 0;
+    private boolean continuousReview;
+    private final ReviewSpeechPolicy turns = new ReviewSpeechPolicy();
+    private Runnable watchdog;
     private boolean restarting = false;
     private volatile String lastPartial = "";
 
@@ -144,6 +147,7 @@ public class NoorSpeechPlugin extends Plugin {
         }
 
         final String language = call.getString("language", "ar-SA");
+        final boolean continuous = Boolean.TRUE.equals(call.getBoolean("continuousReview", false));
         final boolean preferOffline = Boolean.TRUE.equals(call.getBoolean("preferOffline", false));
         final List<String> biasing = new ArrayList<>();
         JSArray strings = call.getArray("contextualStrings", null);
@@ -159,16 +163,18 @@ public class NoorSpeechPlugin extends Plugin {
             try {
                 releaseRecognizer();
                 running = true;
+                continuousReview = continuous;
+                turns.start();
                 silentTurns = 0;
                 restarting = false;
                 lastPartial = "";
-                recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
-                recognizer.setRecognitionListener(new Turn(generation));
                 intent = buildIntent(language, biasing, preferOffline);
-                recognizer.startListening(intent);
+                openTurn();
                 call.resolve();
             } catch (Exception error) {
                 running = false;
+                turns.stop();
+                releaseRecognizer();
                 call.reject("CLIENT", error);
             }
         });
@@ -178,6 +184,8 @@ public class NoorSpeechPlugin extends Plugin {
     public void stop(PluginCall call) {
         main.post(() -> {
             running = false;
+            turns.stop();
+            clearWatchdog();
             if (recognizer == null || restarting) {
                 releaseRecognizer();
                 emitState("stopped");
@@ -193,6 +201,7 @@ public class NoorSpeechPlugin extends Plugin {
     public void forceStop(PluginCall call) {
         main.post(() -> {
             running = false;
+            turns.stop();
             releaseRecognizer();
             emitState("stopped");
             call.resolve();
@@ -218,8 +227,18 @@ public class NoorSpeechPlugin extends Plugin {
         recognizeIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         recognizeIntent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getContext().getPackageName());
         recognizeIntent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline);
-        // Use the device's ordinary endpoint detection. Some recognizers
-        // withhold all text for the entire requested minimum recording time.
+        if (continuousReview) {
+            recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                (long) ReviewSpeechPolicy.COMPLETE_PAUSE_MS);
+            recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                (long) ReviewSpeechPolicy.COMPLETE_PAUSE_MS);
+            recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                (long) ReviewSpeechPolicy.MINIMUM_MS);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                recognizeIntent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS);
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (!biasing.isEmpty()) {
                 ArrayList<String> limited = new ArrayList<>(biasing.subList(0, Math.min(biasing.size(), 300)));
@@ -229,7 +248,45 @@ public class NoorSpeechPlugin extends Plugin {
         return recognizeIntent;
     }
 
+    private void openTurn() {
+        recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+        recognizer.setRecognitionListener(new Turn(generation));
+        armWatchdog(ReviewSpeechPolicy.START_TIMEOUT_MS, "CLIENT");
+        recognizer.startListening(intent);
+    }
+
+    private void clearWatchdog() {
+        if (watchdog != null) main.removeCallbacks(watchdog);
+        watchdog = null;
+    }
+
+    private void armWatchdog(int delay, String error) {
+        if (!continuousReview || !running || restarting) return;
+        clearWatchdog();
+        final int ticket = generation;
+        watchdog = () -> {
+            if (ticket == generation && running && !restarting) recoverTurn(error);
+        };
+        main.postDelayed(watchdog, delay);
+    }
+
+    // Some phone services reject or silently stall in segmented mode. Retry
+    // regular partial-result turns without losing verified words in the UI.
+    private void recoverTurn(String name) {
+        if (!running || restarting) return;
+        if ("CLIENT".equals(name) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.removeExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION);
+        }
+        int delay = turns.retryDelay(name);
+        if (delay >= 0) { scheduleRestart(delay); return; }
+        running = false;
+        turns.stop();
+        releaseRecognizer();
+        emitError(name, name);
+    }
+
     private void releaseRecognizer() {
+        clearWatchdog();
         ++generation;
         if (recognizer == null) return;
         try { recognizer.cancel(); } catch (Exception ignored) { }
@@ -239,8 +296,14 @@ public class NoorSpeechPlugin extends Plugin {
 
     /** Android closed the turn but the reciter has not stopped: reopen in place. */
     private void scheduleRestart() {
+        scheduleRestart(continuousReview ? ReviewSpeechPolicy.NEXT_TURN_MS : RESTART_DELAY_MS);
+    }
+
+    private void scheduleRestart(int delay) {
         if (!running || restarting) return;
         restarting = true;
+        clearWatchdog();
+        if (continuousReview) emitState("restarting");
         final int ticket = generation;
         main.postDelayed(() -> {
             if (ticket != generation) return;
@@ -248,15 +311,14 @@ public class NoorSpeechPlugin extends Plugin {
             if (!running) return;
             try {
                 releaseRecognizer();
-                recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
-                recognizer.setRecognitionListener(new Turn(generation));
-                recognizer.startListening(intent);
+                openTurn();
             } catch (Exception error) {
+                if (continuousReview) { recoverTurn("CLIENT"); return; }
                 running = false;
                 releaseRecognizer();
                 emitError("CLIENT", String.valueOf(error.getMessage()));
             }
-        }, RESTART_DELAY_MS);
+        }, delay);
     }
 
     private void emitState(String state) {
@@ -272,10 +334,25 @@ public class NoorSpeechPlugin extends Plugin {
         notifyListeners("error", payload);
     }
 
-    private String best(Bundle results) {
+    private String sendResults(Bundle results, boolean isFinal) {
         if (results == null) return "";
         ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        return firstMatch(matches);
+        String text = firstMatch(matches);
+        if (text.isEmpty()) return "";
+        lastPartial = text;
+        silentTurns = 0;
+        turns.receivedText();
+        armWatchdog(ReviewSpeechPolicy.RESULT_TIMEOUT_MS, "SPEECH_TIMEOUT");
+        JSObject payload = new JSObject();
+        payload.put("text", text);
+        JSArray alternatives = new JSArray();
+        for (String value : matches) {
+            if (value != null && !value.trim().isEmpty()) alternatives.put(value.trim());
+            if (alternatives.length() >= 5) break;
+        }
+        payload.put("alternatives", alternatives);
+        notifyListeners(isFinal ? "segmentResults" : "partialResults", payload);
+        return text;
     }
 
     private static String firstMatch(List<String> matches) {
@@ -306,10 +383,19 @@ public class NoorSpeechPlugin extends Plugin {
 
     private final class Turn implements RecognitionListener {
         private final int ticket;
+        private String lastSegment = "";
         Turn(int ticket) { this.ticket = ticket; }
         private boolean current() { return ticket == generation && !restarting; }
-        @Override public void onReadyForSpeech(Bundle params) { if (current()) emitState("listening"); }
-        @Override public void onBeginningOfSpeech() { if (current()) emitState("speaking"); }
+        @Override public void onReadyForSpeech(Bundle params) {
+            if (!current()) return;
+            armWatchdog(ReviewSpeechPolicy.RESULT_TIMEOUT_MS, "SPEECH_TIMEOUT");
+            emitState("listening");
+        }
+        @Override public void onBeginningOfSpeech() {
+            if (!current()) return;
+            armWatchdog(ReviewSpeechPolicy.RESULT_TIMEOUT_MS, "CLIENT");
+            emitState("speaking");
+        }
 
         @Override public void onRmsChanged(float rmsdB) {
             if (!current()) return;
@@ -319,11 +405,14 @@ public class NoorSpeechPlugin extends Plugin {
         }
 
         @Override public void onBufferReceived(byte[] buffer) { }
-        @Override public void onEndOfSpeech() { }
+        @Override public void onEndOfSpeech() {
+            if (current()) armWatchdog(ReviewSpeechPolicy.END_TIMEOUT_MS, "CLIENT");
+        }
 
         @Override public void onError(int code) {
             if (!current()) return;
             String name = errorName(code);
+            if (continuousReview && running) { recoverTurn(name); return; }
             boolean silence = "NO_MATCH".equals(name) || "SPEECH_TIMEOUT".equals(name);
             if (running && silence && ++silentTurns < 2) { scheduleRestart(); return; }
             boolean report = running;
@@ -335,35 +424,21 @@ public class NoorSpeechPlugin extends Plugin {
 
         @Override public void onResults(Bundle results) {
             if (!current()) return;
-            String text = best(results);
-            if (!text.isEmpty()) {
-                silentTurns = 0; lastPartial = text;
-                JSObject payload = new JSObject();
-                payload.put("text", text);
-                notifyListeners("segmentResults", payload);
-            }
+            String text = results == null ? "" : firstMatch(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
+            if (!text.isEmpty() && !text.equals(lastSegment)) sendResults(results, true);
+            if (running && text.isEmpty() && continuousReview) { recoverTurn("NO_MATCH"); return; }
             if (running) scheduleRestart();
             else { releaseRecognizer(); emitState("stopped"); }
         }
 
         @Override public void onPartialResults(Bundle partialResults) {
             if (!current()) return;
-            String text = best(partialResults);
-            if (text.isEmpty()) return;
-            silentTurns = 0; lastPartial = text;
-            JSObject payload = new JSObject();
-            payload.put("text", text);
-            notifyListeners("partialResults", payload);
+            if (!sendResults(partialResults, false).isEmpty()) lastSegment = "";
         }
 
         @Override public void onSegmentResults(Bundle segmentResults) {
             if (!current()) return;
-            String text = best(segmentResults);
-            if (text.isEmpty()) return;
-            silentTurns = 0; lastPartial = text;
-            JSObject payload = new JSObject();
-            payload.put("text", text);
-            notifyListeners("segmentResults", payload);
+            lastSegment = sendResults(segmentResults, true);
         }
 
         @Override public void onEndOfSegmentedSession() {
@@ -376,8 +451,20 @@ public class NoorSpeechPlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnPause() {
+        if (continuousReview && running) {
+            running = false;
+            turns.stop();
+            releaseRecognizer();
+            emitState("stopped");
+        }
+        super.handleOnPause();
+    }
+
+    @Override
     protected void handleOnDestroy() {
         running = false;
+        turns.stop();
         main.post(this::releaseRecognizer);
         super.handleOnDestroy();
     }

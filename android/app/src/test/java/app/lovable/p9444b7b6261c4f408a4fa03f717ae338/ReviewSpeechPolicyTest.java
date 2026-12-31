@@ -1,0 +1,37 @@
+package app.lovable.p9444b7b6261c4f408a4fa03f717ae338;
+
+import static org.junit.Assert.*;
+import org.junit.Test;
+
+public class ReviewSpeechPolicyTest {
+    @Test public void shortTurnsAndPausesDoNotEndAReview() {
+        ReviewSpeechPolicy policy = new ReviewSpeechPolicy();
+        policy.start();
+        for (int i = 0; i < 20; i++) {
+            assertTrue(policy.retryDelay("NO_MATCH") > 0);
+            assertTrue(policy.retryDelay("SPEECH_TIMEOUT") > 0);
+        }
+        policy.receivedText();
+        assertEquals(200, policy.retryDelay("NO_MATCH"));
+        policy.stop();
+        assertEquals(-1, policy.retryDelay("NO_MATCH"));
+        assertEquals(-1, policy.retryDelay("NETWORK"));
+    }
+
+    @Test public void transientFailuresBackOffButPermissionsAreNeverRetried() {
+        ReviewSpeechPolicy policy = new ReviewSpeechPolicy();
+        policy.start();
+        assertEquals(200, policy.retryDelay("NETWORK_TIMEOUT"));
+        assertEquals(400, policy.retryDelay("RECOGNIZER_BUSY"));
+        policy.receivedText();
+        assertEquals(200, policy.retryDelay("CLIENT"));
+        assertEquals(400, policy.retryDelay("NETWORK"));
+        assertEquals(800, policy.retryDelay("SERVER_DISCONNECTED"));
+        assertEquals(1600, policy.retryDelay("CLIENT"));
+        assertEquals(-1, policy.retryDelay("CLIENT"));
+        policy.start();
+        assertEquals(-1, policy.retryDelay("INSUFFICIENT_PERMISSIONS"));
+        assertEquals(-1, policy.retryDelay("LANGUAGE_UNAVAILABLE"));
+        assertEquals(-1, policy.retryDelay("TOO_MANY_REQUESTS"));
+    }
+}

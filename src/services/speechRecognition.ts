@@ -20,6 +20,8 @@ export interface RecognitionCallbacks {
 }
 
 export interface RecognitionOptions {
+  /** Raw turns preserve segment boundaries, revised partials and repeated words. */
+  onRecognitionFrame?: (frame: import('@/utils/recitation/reviewStream').RecognitionFrame) => void;
   /** Quran words/phrases that bias the native recognizer towards the recited text. */
   contextualStrings?: string[];
 }
@@ -112,7 +114,7 @@ interface NoorSpeechPlugin {
   openSettings(): Promise<void>;
   checkMicPermission(): Promise<{ microphone: string }>;
   requestMicPermission(): Promise<{ microphone: string }>;
-  start(options: { language: string; contextualStrings?: string[]; preferOffline?: boolean }): Promise<void>;
+  start(options: { language: string; contextualStrings?: string[]; preferOffline?: boolean; continuousReview?: boolean }): Promise<void>;
   stop(): Promise<void>;
   forceStop(): Promise<void>;
   getLastPartialResult(): Promise<{ text: string }>;
@@ -228,38 +230,59 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     try {
       const plugin = getNoorPlugin();
       if (this.finalDelivered || this.stopRequested) { await this.finish(); return false; }
+      const current = () => this.callbacks === callbacks && !this.finalDelivered;
+      const frame = (data: Record<string,unknown>, text: string, isFinal: boolean) => {
+        if (!current() || !options.onRecognitionFrame) return;
+        const alternatives = Array.isArray(data.alternatives) ? data.alternatives : [];
+        const hypotheses = [...new Set([text, ...alternatives.filter((s): s is string => typeof s === 'string')])];
+        options.onRecognitionFrame({alternatives:hypotheses.slice(0,5),isFinal});
+      };
       this.listeners = [
         await plugin.addListener('partialResults', data => {
           const text = String(data?.text || '');
-          if (!text || this.finalDelivered) return;
+          if (!text || !current()) return;
           this.gotPartial = true;
           this.clearPartialTimer();
           this.markListening();
           this.interim = text;
           this.emit();
+          frame(data, text, false);
         }),
         await plugin.addListener('segmentResults', data => {
           const text = String(data?.text || '');
-          if (!text || this.finalDelivered) return;
+          if (!text || !current()) return;
           this.gotPartial = true;
           this.clearPartialTimer();
           this.markListening();
           this.committed = mergeTranscript(this.committed, text);
           this.interim = '';
           this.emit();
+          frame(data, text, true);
         }),
         // Proves Android's recognizer actually owns the microphone.
-        await plugin.addListener('audioLevel', () => this.markListening()),
+        await plugin.addListener('audioLevel', () => { if (current()) this.markListening(); }),
         await plugin.addListener('listeningState', data => {
+          if (!current()) return;
+          if (data?.state === 'restarting') {
+            options.onRecognitionFrame?.({ alternatives:[], isFinal:true });
+            return;
+          }
           if (data?.state === 'speaking') {
             this.callbacks.onSpeechDetected?.();
             // A recognizer can withhold all text until the speaker pauses.
             this.clearPartialTimer();
           }
-          if (data?.state === 'stopped') { if (this.stopRequested) void this.finish(); return; }
+          if (data?.state === 'stopped') {
+            if (!this.stopRequested && options.onRecognitionFrame) {
+              callbacks.onError?.('توقف الاستماع. يمكنك المتابعة من الكلمة التي وصلت إليها.');
+            }
+            if (this.stopRequested || options.onRecognitionFrame) void this.finish();
+            return;
+          }
           this.markListening();
         }),
         await plugin.addListener('error', event => {
+          if (!current()) return;
           console.error('[speech/noor] recognizer error', JSON.stringify(event));
           if (this.finalDelivered) return;
           if (this.lifecycle === 'starting') { void this.failStart(event); return; }
@@ -270,11 +293,14 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
       if (this.finalDelivered || this.stopRequested) { await this.clearListeners(); await this.finish(); return false; }
       await plugin.start({
         language: language.toLowerCase().startsWith('ar') ? language : 'ar-SA',
-        contextualStrings: (options.contextualStrings || []).filter(Boolean).slice(0, 300),
+        contextualStrings: (options.contextualStrings || []).filter(Boolean).slice(0, options.onRecognitionFrame ? 100 : 300),
+        continuousReview: !!options.onRecognitionFrame,
       });
       if (this.finalDelivered || this.stopRequested) return false;
       this.markListening();
       this.clearPartialTimer();
+      // Continuous review has its own native per-turn watchdog.
+      if (options.onRecognitionFrame) return true;
       this.partialTimer = setTimeout(() => {
         if (this.finalDelivered || this.gotPartial) return;
         this.callbacks.onError?.(noPartialMessage);
@@ -371,6 +397,7 @@ class WebSpeechProvider implements QuranSpeechRecognitionProvider {
 
   private callbacks: RecognitionCallbacks = {};
   private recognition: BrowserSpeechRecognition | null = null;
+  private onFrame?: RecognitionOptions['onRecognitionFrame'];
   private running = false;
   private stopRequested = false;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -405,17 +432,25 @@ class WebSpeechProvider implements QuranSpeechRecognitionProvider {
       rec.lang = language.toLowerCase().startsWith('ar') ? language : 'ar-SA';
       rec.continuous = true;
       rec.interimResults = true;
-      rec.maxAlternatives = 3;
+      rec.maxAlternatives = this.onFrame ? 5 : 3;
 
       rec.onstart = () => this.callbacks.onStateChange?.('listening');
       rec.onresult = (event: any) => {
-        const lastIndex = event?.results?.length - 1;
-        const result = lastIndex >= 0 ? event.results[lastIndex] : null;
-        if (!result) return;
-        const transcript = result[0]?.transcript || '';
-        if (transcript) this.callbacks.onPartialResult?.(transcript);
+        if (rec !== this.recognition || this.stopRequested || !this.running) return;
+        const count = event?.results?.length ?? 0;
+        for (let i=event.resultIndex ?? Math.max(0,count-1); i<count; i++) {
+          const result = event.results[i];
+          if (!result?.length) continue;
+          const alternatives = Array.from(result as ArrayLike<{transcript:string}>)
+            .map(item=>item.transcript?.trim()).filter(Boolean).slice(0,5);
+          if (!alternatives.length) continue;
+          this.callbacks.onPartialResult?.(alternatives[0]);
+          this.onFrame?.({alternatives, isFinal:!!result.isFinal});
+          if (rec !== this.recognition) return;
+        }
       };
       rec.onerror = (event: any) => {
+        if (rec !== this.recognition) return;
         const error = String(event?.error || 'unknown');
         if (!this.running || this.stopRequested) return;
         if (error === 'no-speech' || error === 'aborted') {
@@ -435,7 +470,9 @@ class WebSpeechProvider implements QuranSpeechRecognitionProvider {
         release(this);
       };
       rec.onend = () => {
-        if (this.recognition === rec) this.recognition = null;
+        if (this.recognition !== rec) return;
+        this.recognition = null;
+        this.onFrame?.({alternatives:[], isFinal:true});
         if (this.running && !this.stopRequested) {
           this.scheduleRestart(language);
         } else {
@@ -456,10 +493,11 @@ class WebSpeechProvider implements QuranSpeechRecognitionProvider {
     }
   }
 
-  async startListening(language: string, callbacks: RecognitionCallbacks): Promise<boolean> {
+  async startListening(language: string, callbacks: RecognitionCallbacks, options: RecognitionOptions = {}): Promise<boolean> {
     const SR = getBrowserSpeechRecognition();
     if (!SR || !acquire(this)) return false;
     this.callbacks = callbacks;
+    this.onFrame = options.onRecognitionFrame;
     this.running = true;
     this.stopRequested = false;
     this.openRecognition(language);
