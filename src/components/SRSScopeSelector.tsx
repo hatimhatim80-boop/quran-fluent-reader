@@ -118,7 +118,7 @@ export function SRSScopeSelector({ scope, onChange, currentPage, showFlagged, sh
     // If switching type, always start a fresh single-range selection.
     if (scope.type !== type || selectingEnd === 'from') {
       onChange({ type, from: num, to: num });
-      setSelectingEnd('to');
+      setSelectingEnd(type === 'page-range' ? 'to' : 'from');
     } else {
       // Keep exact clicked value for "to" (scopeToPages handles ordering safely).
       onChange({ type, from: scope.from, to: num });
@@ -223,7 +223,7 @@ export function SRSScopeSelector({ scope, onChange, currentPage, showFlagged, sh
                     onClick={() => setSelectingEnd(selectingEnd === 'from' ? 'to' : 'from')}
                   >
                     <ArrowLeftRight className="w-3 h-3" />
-                    {selectingEnd === 'from' ? 'اختر البداية' : 'اختر النهاية'}
+                    {selectingEnd === 'from' ? 'تحديد نهاية النطاق' : 'اختر النهاية'}
                   </Button>
                 </div>
                 {scope.type === 'surah' && (
@@ -266,7 +266,7 @@ export function SRSScopeSelector({ scope, onChange, currentPage, showFlagged, sh
                   onClick={() => setSelectingEnd(selectingEnd === 'from' ? 'to' : 'from')}
                 >
                   <ArrowLeftRight className="w-3 h-3" />
-                  {selectingEnd === 'from' ? 'اختر بداية الجزء' : 'اختر نهاية الجزء'}
+                  {selectingEnd === 'from' ? 'تحديد نهاية النطاق' : 'اختر نهاية الجزء'}
                 </Button>
                 {scope.type === 'juz' && (
                   <p className="text-[10px] text-primary">
@@ -306,7 +306,7 @@ export function SRSScopeSelector({ scope, onChange, currentPage, showFlagged, sh
                   onClick={() => setSelectingEnd(selectingEnd === 'from' ? 'to' : 'from')}
                 >
                   <ArrowLeftRight className="w-3 h-3" />
-                  {selectingEnd === 'from' ? 'اختر البداية' : 'اختر النهاية'}
+                  {selectingEnd === 'from' ? 'تحديد نهاية النطاق' : 'اختر النهاية'}
                 </Button>
                 {scope.type === 'hizb' && (
                   <p className="text-[10px] text-primary">
@@ -358,7 +358,7 @@ export function SRSScopeSelector({ scope, onChange, currentPage, showFlagged, sh
                     onClick={() => setSelectingEnd(selectingEnd === 'from' ? 'to' : 'from')}
                   >
                     <ArrowLeftRight className="w-3 h-3" />
-                    {selectingEnd === 'from' ? 'اختر البداية' : 'اختر النهاية'}
+                    {selectingEnd === 'from' ? 'تحديد نهاية النطاق' : 'اختر النهاية'}
                   </Button>
                 </div>
                 {scope.type === 'page-range' && (

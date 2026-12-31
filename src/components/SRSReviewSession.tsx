@@ -459,9 +459,13 @@ export function SRSReviewSession({
   }, [activeRevealMode, enableRevealModes, totalCardWords]);
   const recitation = useRecitationAnswer({
     words: recitationWords,
+    cardKey: card?.id + '/' + currentEntry?.order,
     enabled: enableRevealModes && !answerRevealed,
     onComplete: handleRecitationComplete,
   });
+  const micBusy = recitation.isListening || recitation.status === 'starting';
+  const micBusyRef = useRef(micBusy);
+  micBusyRef.current = micBusy;
   const recitationAllowed = answerMethod === 'both' || answerMethod === 'recitation';
   // The recitation control is offered whenever the card has expected words;
   // engine support is decided (and explained) when the reciter taps it.
@@ -502,6 +506,10 @@ export function SRSReviewSession({
 
   /** Plays audio only — reveal state, progress and ratings stay untouched. */
   const playRefs = useCallback((refs: (AyahRef | null)[], manual = false) => {
+    if (micBusyRef.current) {
+      if (manual) toast.info('أوقف التسميع قبل تشغيل التلاوة');
+      return;
+    }
     const list = refs.filter(Boolean) as AyahRef[];
     if (list.length === 0) {
       if (manual) toast.info('لا توجد آية سابقة ضمن هذه السورة');
@@ -694,7 +702,8 @@ export function SRSReviewSession({
   const progress = totalSeen > 0 ? Math.min(100, (reviewedIds.size / totalSeen) * 100) : 0;
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden" dir="rtl">
+    <div className="flex h-full min-h-0 overflow-hidden" dir="rtl" data-testid="review-live"
+      data-page={card.page} data-verse-index={card.meta?.ayahIndex} data-revealed={answerRevealed}>
       {/* Card Index */}
       <ReviewCardIndex
         open={showIndex}
@@ -770,13 +779,13 @@ export function SRSReviewSession({
         {/* Session title — always visible, focus mode included */}
         {sessionName && !(portalName === 'التحفيظ' && sessionId) && (
           <div className="min-h-8 shrink-0 px-3 flex items-center border-b border-border/70 bg-card/50 font-arabic text-xs">
-            <span data-testid="review-session-title" className="min-w-0 truncate font-bold text-primary" title={sessionName}>{sessionName}</span>
+            <span data-testid="review-session-title" className="min-w-0 break-words font-bold text-primary" title={sessionName}>{sessionName}</span>
           </div>
         )}
         {portalName === 'التحفيظ' && sessionId && (
           <div className="min-h-8 shrink-0 px-3 flex items-center justify-between gap-2 border-b border-border/70 bg-card/50 font-arabic text-[11px]">
             {sessionName
-              ? <span data-testid="review-session-title" className="min-w-0 flex-1 truncate text-xs font-bold text-primary" title={sessionName}>{sessionName}</span>
+              ? <span data-testid="review-session-title" className="min-w-0 flex-1 leading-5 break-words py-1 text-xs font-bold text-primary" title={sessionName}>{sessionName}</span>
               : <span className="text-muted-foreground">وقت جلسة الحفظ</span>}
             <div className="flex shrink-0 items-center gap-2">
               <span className="flex items-center gap-1 text-primary font-mono tabular-nums" aria-live="off">
@@ -1010,7 +1019,13 @@ export function SRSReviewSession({
               {recitationOffered && recitationWords.length > 0 && (
                 <div className="space-y-1.5">
                   <Button
-                    onClick={() => { void (recitation.isListening ? recitation.stop() : recitation.start()); }}
+                    data-testid="recite-answer"
+                    disabled={recitation.status === 'starting' && !recitation.isListening}
+                    onClick={() => {
+                      if (recitation.isListening) { void recitation.stop(); return; }
+                      stopAudio();
+                      void recitation.start();
+                    }}
                     variant={recitation.isListening ? 'destructive' : 'default'}
                     className="w-full font-arabic text-base gap-2"
                     size="lg"
@@ -1019,14 +1034,22 @@ export function SRSReviewSession({
                     {recitation.isListening ? 'إيقاف التسميع' : 'التسميع كإجابة'}
                   </Button>
                   <div className="flex items-center justify-center gap-2 text-[11px] font-arabic text-muted-foreground">
-                    <span>{recitation.position}/{recitation.total} كلمات</span>
+                    <span data-testid="recognized-count">{recitation.position}/{recitation.total} كلمات</span>
+                    {recitation.isListening && <span role="status" className="font-bold text-primary">{recitation.detected ? 'تم التقاط الكلام' : 'أستمع الآن…'}</span>}
                     {recitation.status === 'starting' && <span>جارٍ تشغيل الميكروفون…</span>}
                     {recitation.status === 'try_again' && <span className="text-destructive">أعد النطق بوضوح</span>}
                     {recitation.status === 'correct' && <span className="text-primary">✓ تطابق</span>}
                   </div>
-                  {recitation.lastHeard && recitation.isListening && (
-                    <p className="text-[10px] text-center text-muted-foreground truncate" dir="rtl">
-                      سمع التطبيق: {recitation.lastHeard}
+                  {recitation.native && !micBusy && <div className="flex items-center justify-center flex-wrap gap-1">
+                    <Button type="button" size="sm" variant="outline" data-testid="android-dictation" className="text-xs gap-1"
+                      onClick={() => { stopAudio(); void recitation.dictate(); }}>
+                      <Mic className="w-4 h-4" /> التسميع بميكروفون النظام
+                    </Button>
+                    {recitation.permissionDenied && <Button variant="link" size="sm" onClick={recitation.openSettings}>فتح إعدادات الإذن</Button>}
+                  </div>}
+                  {recitation.lastHeard && (
+                    <p className="text-xs text-center text-muted-foreground max-h-16 overflow-y-auto" dir="rtl" aria-live="polite">
+                      سمع التطبيق {recitation.lastHeard}
                     </p>
                   )}
                   {recitation.error && (

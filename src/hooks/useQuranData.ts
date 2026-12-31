@@ -107,6 +107,15 @@ export function useQuranData(options?: { sessionId?: string | null; ghareeb?: bo
           // ── 2. تحديد الصفحة الابتدائية ──
           // Check if there's a ghareeb range start page (set by GhareebEntryDialog)
           // Must be read BEFORE saved progress so it takes priority
+          const review = sessionIdRef.current ? useSessionsStore.getState().getSession(sessionIdRef.current) : undefined;
+          if (review?.type === 'tahfeez-review') {
+            const start = review.startPage ?? 1;
+            const end = review.endPage ?? loadedPages.length;
+            const page = review.currentPage;
+            setCurrentPage(page >= start && page <= end ? page : start);
+            setCurrentWordIndex(-1);
+            return;
+          }
           const ghareebStartPage = localStorage.getItem('quran-app-ghareeb-start-page');
           if (ghareebStartPage) {
             localStorage.removeItem('quran-app-ghareeb-start-page');

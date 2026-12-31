@@ -1,3 +1,4 @@
+import { automaticReviewName, reviewBounds, reviewTitle, savedScope, reviewScopeSizes } from '@/utils/reviewSessionNaming';
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -65,6 +66,7 @@ type FilterTab = 'all' | 'ghareeb' | 'tahfeez' | 'recent' | 'archived';
 function SessionCard({
   session,
   onContinue,
+  onEditReview,
   onRename,
   onDuplicate,
   onMove,
@@ -75,6 +77,7 @@ function SessionCard({
 }: {
   session: Session;
   onContinue: (s: Session) => void;
+  onEditReview: (s: Session) => void;
   onRename: (s: Session) => void;
   onDuplicate: (s: Session) => void;
   onMove: (s: Session) => void;
@@ -102,7 +105,7 @@ function SessionCard({
 
           {/* Content */}
           <div className="flex-1 min-w-0 space-y-1">
-            <p className="text-sm font-arabic font-semibold text-foreground truncate">{session.name}</p>
+            <p className="text-sm font-arabic font-semibold text-foreground whitespace-normal break-words leading-6">{session.name}</p>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-arabic text-muted-foreground">
               <span className="bg-muted/60 px-1.5 py-0.5 rounded">{meta.label}</span>
               {group && (
@@ -111,7 +114,7 @@ function SessionCard({
                   {group.name}
                 </span>
               )}
-              <span>ص {session.currentPage}{session.endPage ? ` → ${session.endPage}` : ''}</span>
+              <span>ص {session.type === 'tahfeez-review' ? session.startPage ?? session.currentPage : session.currentPage}{session.endPage ? ` → ${session.endPage}` : ''}</span>
               {isGhareebSmartReview && cardCount > 0 && <span>{scopeLabel} · {cardCount} بطاقة</span>}
               <span className="flex items-center gap-0.5">
                 <Clock className="w-2.5 h-2.5" />
@@ -166,8 +169,13 @@ function SessionCard({
           </Button>
         </div>
 
+        {session.type === 'tahfeez-review' && (
+          <button type="button" className="mt-2 text-xs text-primary p-1.5 underline underline-offset-4" onClick={() => onEditReview(session)}>
+            تغيير نطاق المراجعة
+          </button>
+        )}
         {/* Action row — always visible, with edit/delete prominently themed */}
-        <div className="flex items-center gap-1 mt-3 pt-2.5 border-t border-border/40">
+        <div className="flex flex-wrap items-center gap-1 mt-3 pt-2.5 border-t border-border/40">
           <button
             onClick={() => onRename(session)}
             className="text-[11px] font-arabic text-foreground/80 hover:text-primary flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-primary/5 transition-colors"
@@ -252,6 +260,15 @@ export default function Sessions() {
   const [newType, setNewType] = useState<SessionType>('ghareeb-read');
   const [newStartPage, setNewStartPage] = useState('1');
   const [newEndPage, setNewEndPage] = useState('');
+  type RangeMode = 'surah' | 'juz' | 'hizb' | 'page-range';
+  const [rangeMode, setRangeMode] = useState<RangeMode>('juz');
+  const [rangeNumber, setRangeNumber] = useState('');
+  const review = newType === 'tahfeez-review';
+  const reviewScope = review ? savedScope(rangeMode === 'page-range'
+    ? { type: rangeMode, from: Number(newStartPage), to: Number(newEndPage || newStartPage) }
+    : { type: rangeMode, from: Number(rangeNumber), to: Number(rangeNumber) }) : undefined;
+  const bounds = reviewScope && reviewBounds(reviewScope);
+  const title = reviewScope && reviewTitle(reviewScope);
   const [newGroupId, setNewGroupId] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [renameValue, setRenameValue] = useState('');
@@ -274,6 +291,30 @@ export default function Sessions() {
         });
       });
   }, [reviewSessions, store]);
+
+  // Upgrade old, generated names only when the original scope was recorded.
+  // Never infer a missing juz from a placeholder page or touch custom names.
+  useEffect(() => {
+    for (const host of sessions) {
+      if (host.type !== 'tahfeez-review') continue;
+      const linked = reviewSessions.find(r => r.portal === 'tahfeez' && r.id === host.quizSettings?.reviewSessionId &&
+        (!r.settings?.generalSessionId || r.settings.generalSessionId === host.id));
+      const st = linked?.settings;
+      const scope = savedScope({ type: st?.scopeType, from: st?.scopeFrom, to: st?.scopeTo ?? st?.scopeFrom })
+        ?? savedScope(host.quizSettings?.reviewScope);
+      if (!scope) continue;
+      const auto = automaticReviewName(host.name, host.quizSettings?.autoNamed);
+      const name = auto ? reviewTitle(scope) || host.name : host.name;
+      const range = reviewBounds(scope)!;
+      const currentPage = host.currentPage >= range.start && host.currentPage <= range.end ? host.currentPage : range.start;
+      if (host.name !== name || host.startPage !== range.start || host.endPage !== range.end || currentPage !== host.currentPage ||
+          !host.quizSettings?.reviewScope) {
+        store.updateSession(host.id, { name, currentPage, startPage: range.start, endPage: range.end,
+          quizSettings: { ...host.quizSettings, autoNamed: auto, reviewScope: scope } });
+      }
+      if (linked && auto && linked.name !== name) useReviewSessionStore.getState().updateSession(linked.id, { name });
+    }
+  }, [sessions, reviewSessions, store.updateSession]);
 
   /* ─── Filtering & Sorting ─── */
   const filteredSessions = useMemo(() => {
@@ -350,24 +391,18 @@ export default function Sessions() {
       'tahfeez-review': 'مراجعة الحفظ',
       'tahfeez-memorize': 'الحفظ بالتكرار',
     };
-    const name = newName.trim() || `${defaultNames[newType]} - ${new Date().toLocaleDateString('ar-SA')}`;
+    const name = newName.trim() || title || `${defaultNames[newType]} - ${new Date().toLocaleDateString('ar-SA')}`;
     if (!useSessionsStore.persist.hasHydrated()) { toast.info('انتظر اكتمال تحميل الجلسات المحفوظة.'); return; }
-    const cleaned = parsePageRange(newStartPage,newEndPage);
+    if (review && !bounds) { toast.error('حدّد نطاق المراجعة أولاً'); return; }
+    const cleaned = bounds ?? parsePageRange(newStartPage, newEndPage);
     if (!cleaned) { toast.error('حدد نطاق صفحات صحيحًا من 1 إلى 604، والنهاية لا تسبق البداية.'); return; }
-    const {start,end}=cleaned;
-    if (newType === 'tahfeez-review') {
-      if (!useSessionsStore.persist.hasHydrated()) { toast.info('انتظر اكتمال تحميل الجلسات المحفوظة.'); return; }
-      const from = Number(newStartPage), to = newEndPage ? Number(newEndPage) : from;
-      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > 604 || to < from) {
-        toast.error('حدد نطاق صفحات صحيحاً من 1 إلى 604، وتأكد أن النهاية لا تسبق البداية.');
-        return;
-      }
-    }
+    const { start, end } = cleaned;
     const gId = newGroupId && newGroupId !== 'none' ? newGroupId : undefined;
     const id = store.createSession(name, newType, start, end, gId);
-    // The review setup may replace a name the user never typed with one that
-    // describes the chosen surah/juz/hizb.
-    if (newType === 'tahfeez-review' && !newName.trim()) store.updateSession(id, { quizSettings: { autoNamed: true } });
+    if (reviewScope) {
+      store.updateSession(id, { quizSettings: { autoNamed: !newName.trim(), reviewScope } });
+      setRangeNumber('');
+    }
     setShowCreate(false);
     setNewName('');
     setNewStartPage('1');
@@ -404,7 +439,13 @@ export default function Sessions() {
 
   const handleRename = () => {
     if (!showRename || !renameValue.trim()) return;
-    store.updateSession(showRename.id, { name: renameValue.trim() });
+    const name = renameValue.trim();
+    if (showRename.type === 'tahfeez-review') {
+      const linked = reviewSessions.find(r => r.id === showRename.quizSettings?.reviewSessionId && r.portal === 'tahfeez' &&
+        (!r.settings?.generalSessionId || r.settings.generalSessionId === showRename.id));
+      if (linked) useReviewSessionStore.getState().updateSession(linked.id, { name });
+      store.updateSession(showRename.id, { name, quizSettings: { ...showRename.quizSettings, autoNamed: false } });
+    } else store.updateSession(showRename.id, { name });
     setShowRename(null);
     toast.success('تم تغيير الاسم');
   };
@@ -500,6 +541,10 @@ export default function Sessions() {
         session={s}
         groups={groups}
         onContinue={handleContinue}
+        onEditReview={s => {
+          store.setActiveSession(s.id);
+          navigate('/tahfeez?sessionId=' + encodeURIComponent(s.id) + '&editReview=1');
+        }}
         onRename={(s) => { setShowRename(s); setRenameValue(s.name); }}
         onDuplicate={handleDuplicate}
         onMove={(s) => { setShowMove(s); setMoveTargetGroup(s.groupId || 'none'); }}
@@ -781,7 +826,28 @@ export default function Sessions() {
               </div>
             )}
 
-            {/* Page range */}
+            {review && <div className="space-y-2 rounded-xl bg-primary/5 p-3 border border-primary/20">
+              <Label>نطاق مراجعة الحفظ</Label>
+              <div className="grid grid-cols-4 gap-1">
+                {([['surah','سورة'],['juz','جزء'],['hizb','حزب'],['page-range','صفحات']] as const).map(([key,label]) =>
+                  <Button type="button" key={key} size="sm" className="px-1" aria-pressed={key === rangeMode}
+                    variant={key === rangeMode ? 'default' : 'outline'}
+                    onClick={() => { setRangeMode(key); setRangeNumber(''); }}>{label}</Button>)}
+              </div>
+              {rangeMode !== 'page-range' && <select className="w-full max-w-full h-11 rounded-lg bg-background border px-2 text-sm"
+                aria-label="اختر نطاق المراجعة" value={rangeNumber} onChange={e => setRangeNumber(e.currentTarget.value)}>
+                <option value="">اختر {rangeMode === 'juz' ? 'الجزء' : rangeMode === 'hizb' ? 'الحزب' : 'السورة'}</option>
+                {Array.from({ length: reviewScopeSizes[rangeMode] }, (_, index) => {
+                  const n = index + 1;
+                  return <option key={n} value={n}>{n} · {reviewTitle({type: rangeMode, from: n, to: n})}</option>;
+                })}
+              </select>}
+              {bounds && <div aria-live="polite">
+                <p className="text-sm font-bold text-primary break-words">{newName.trim() || title}</p>
+                <p className="text-xs mt-1">من صفحة {bounds.start} إلى صفحة {bounds.end}</p>
+              </div>}
+            </div>}
+            {(!review || rangeMode === 'page-range') &&
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label className="font-arabic text-xs">من صفحة</Label>
@@ -789,12 +855,12 @@ export default function Sessions() {
               </div>
               <div>
                 <Label className="font-arabic text-xs">إلى صفحة (اختياري)</Label>
-                <Input type="number" min={1} max={604} value={newEndPage} onChange={e => setNewEndPage(e.target.value)} placeholder="604" className="mt-1 text-center" />
+                <Input type="number" min={1} max={604} value={newEndPage} onChange={e => setNewEndPage(e.target.value)} placeholder={review ? newStartPage : '604'} className="mt-1 text-center" />
               </div>
-            </div>
+            </div>}
           </div>
           <DialogFooter>
-            <Button onClick={handleCreate} className="w-full font-arabic gap-2">
+            <Button disabled={review && !bounds} onClick={handleCreate} className="w-full font-arabic gap-2">
               <Plus className="w-4 h-4" />
               إنشاء الجلسة
             </Button>

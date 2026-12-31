@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { automaticReviewName, reviewBounds, reviewTitle, savedScope } from '@/utils/reviewSessionNaming';
 import { captureTahfeezSettings, applyTahfeezSettings } from '@/utils/tahfeezSessionSettings';
 import { useSRSStore, SRSCard } from '@/stores/srsStore';
 import { useReviewSessionStore, SessionType, SessionOrder, ArchiveFilter, ReviewSessionMeta } from '@/stores/reviewSessionStore';
@@ -22,10 +23,11 @@ interface ReviewSessionSetupProps {
   headerContent?: React.ReactNode;
   /** Extra UI for portal-specific settings */
   extraSettings?: React.ReactNode;
+  onSelectPage?: (page: number) => void;
   /** Custom card pool filter */
   cardTypeFilter?: SRSCard['type'] | SRSCard['type'][];
   /** Called to auto-generate cards for scope if pool is empty */
-  onAutoGenerateCards?: (pages: number[]) => number;
+  onAutoGenerateCards?: (pages: number[], scope?: SRSScope) => number;
   resumeSessionId?: string | null;
   allowInlineResume?: boolean;
   autoResume?: boolean;
@@ -34,8 +36,8 @@ interface ReviewSessionSetupProps {
   /** Builds a scope-aware default name for a new session; never renames a saved one. */
   getDefaultSessionName?: (scope: SRSScope) => Promise<string | null | undefined> | string | null | undefined;
   sourceReady?: boolean;
-  isCardUsable?: (card: SRSCard) => boolean;
-  getMissingCardCount?: (pages: number[]) => number;
+  isCardUsable?: (card: SRSCard, scope?: SRSScope) => boolean;
+  getMissingCardCount?: (pages: number[], scope?: SRSScope) => number;
 }
 
 const SESSION_TYPE_OPTIONS: { value: SessionType; label: string; desc: string }[] = [
@@ -69,6 +71,7 @@ export function ReviewSessionSetup({
   onStartSession,
   headerContent,
   extraSettings,
+  onSelectPage,
   cardTypeFilter,
   onAutoGenerateCards,
   resumeSessionId,
@@ -131,8 +134,11 @@ export function ReviewSessionSetup({
   }, [sessionSize]);
 
   const scopePages = useMemo(
-    () => scopeToPages(scope),
-    [scope],
+    () => {
+      const range = portal === 'tahfeez' ? reviewBounds(scope) : undefined;
+      return range ? Array.from({ length: range.end - range.start + 1 }, (_, i) => range.start + i) : scopeToPages(scope);
+    },
+    [scope, portal],
   );
 
   // When opened from the sessions page, this exact general/review pair is the
@@ -149,39 +155,40 @@ export function ReviewSessionSetup({
     const candidate = useReviewSessionStore.getState().getSession(reviewId);
     return candidate?.portal === portal && (!candidate.settings?.generalSessionId || candidate.settings.generalSessionId === hostGeneralSession?.id) ? candidate : undefined;
   }, [hostGeneralSession, portal, reviewSessions]);
-  // A shell created from the sessions page with a name nobody typed may take
-  // the scope-based title; a typed or already-used name is never replaced.
-  const hostAutoNamed = !linkedReviewSession && hostGeneralSession?.quizSettings?.autoNamed === true;
+  const hostAutoNamed = portal === 'tahfeez' && !!hostGeneralSession &&
+    automaticReviewName(hostGeneralSession.name, hostGeneralSession.quizSettings?.autoNamed);
 
   // Live preview of the title this scope will be saved under.
   const [suggestedName, setSuggestedName] = useState('');
   React.useEffect(() => {
     let cancelled = false;
     setSuggestedName('');
-    if (!getDefaultSessionName || linkedReviewSession) return;
+    if (!getDefaultSessionName || (linkedReviewSession && portal !== 'tahfeez')) return;
     Promise.resolve()
       .then(() => getDefaultSessionName(scope))
       .then(value => { if (!cancelled) setSuggestedName(value?.trim() || ''); })
       .catch(() => { /* a title is optional; the dated fallback stays */ });
     return () => { cancelled = true; };
-  }, [scope, getDefaultSessionName, linkedReviewSession]);
+  }, [scope, getDefaultSessionName, linkedReviewSession, portal]);
   const fallbackName = `${portal === 'ghareeb' ? 'غريب' : 'تحفيظ'} — ${new Date().toLocaleDateString('ar-SA')}`;
   const previewName = sessionName.trim() || suggestedName || linkedReviewSession?.name ||
     (hostAutoNamed ? hostGeneralSession?.name : '') || fallbackName;
 
   const recentSessions = useMemo(() => reviewSessions.filter(s => s.portal === portal).sort((a, b) => b.updatedAt - a.updatedAt), [portal, reviewSessions]);
-  const activeSession = linkedReviewSession ?? recentSessions.find(s => !s.completed);
+  const activeSession = linkedReviewSession ?? (!hostGeneralSession ? recentSessions.find(s => !s.completed) : undefined);
 
   // Show the selected session's own values when its settings screen is opened.
   React.useEffect(() => {
     if (!ready || !hostGeneralSession || restoredId.current === hostGeneralSession.id) return;
     restoredId.current = hostGeneralSession.id;
-    setSessionName(linkedReviewSession?.name ?? (hostGeneralSession.quizSettings?.autoNamed === true ? '' : hostGeneralSession.name));
+    setSessionName(hostAutoNamed ? '' : portal === 'tahfeez' ? hostGeneralSession.name : linkedReviewSession?.name ?? hostGeneralSession.name);
     const saved = linkedReviewSession?.settings;
     if (!saved) {
       const from = hostGeneralSession.startPage ?? currentPage;
       const to = hostGeneralSession.endPage ?? from;
-      setScope({ type: 'page-range', from, to });
+      const selectedScope = portal === 'tahfeez' && savedScope(hostGeneralSession.quizSettings?.reviewScope);
+      setScope(selectedScope || { type: 'page-range', from, to });
+      if (portal === 'tahfeez') { setSessionType('scope'); setOrder('mushaf'); }
       return;
     }
     if (saved.sessionType) setSessionType(saved.sessionType);
@@ -196,17 +203,17 @@ export function ReviewSessionSetup({
       });
     }
     if(portal==='tahfeez')applyTahfeezSettings((saved.extra?.tahfeezSettings as never) || null);
-  }, [ready, hostGeneralSession, linkedReviewSession, currentPage]);
+  }, [ready, hostGeneralSession, linkedReviewSession, currentPage, hostAutoNamed, portal]);
 
   const filterConfig = useMemo(() => ({
     sessionType, pageNumbers: scopePages, cardTypes: typeFilters, archiveFilter,
-    flaggedOnly: scope.type === 'flagged', isUsable: (card:SRSCard) => (!isCardUsable||isCardUsable(card)) && (portal!=='ghareeb'||wordInScope(scope,Number(card.meta?.surahNumber),Number(card.meta?.verseNumber))),
+    flaggedOnly: scope.type === 'flagged', isUsable: (card:SRSCard) => (!isCardUsable||isCardUsable(card,scope)) && (portal!=='ghareeb'||wordInScope(scope,Number(card.meta?.surahNumber),Number(card.meta?.verseNumber))),
   }), [sessionType, scopePages, typeFilters, archiveFilter, scope, isCardUsable,portal]);
   const cardPool = useMemo(() => ready ? selectReviewCards(cards, filterConfig) : [], [cards, filterConfig, ready]);
   const availableCount = cardPool.length;
   const canGenerate = ready && !!onAutoGenerateCards && !!scopePages?.length &&
     ['due', 'new', 'mixed', 'scope'].includes(sessionType) && archiveFilter !== 'only';
-  const missingCount = canGenerate && getMissingCardCount && scopePages ? getMissingCardCount(scopePages) : 0;
+  const missingCount = canGenerate && getMissingCardCount && scopePages ? getMissingCardCount(scopePages, scope) : 0;
   const shouldGenerate = canGenerate && (availableCount === 0 ||
     (portal === 'tahfeez' && sessionType !== 'due' && missingCount > 0));
   const expectedCount = availableCount + (shouldGenerate ? missingCount : 0);
@@ -228,7 +235,7 @@ export function ReviewSessionSetup({
     try {
       let pool = selectReviewCards(useSRSStore.getState().cards, filterConfig);
       if (shouldGenerate && onAutoGenerateCards && scopePages?.length) {
-        onAutoGenerateCards(scopePages);
+        onAutoGenerateCards(scopePages, scope);
         pool = selectReviewCards(useSRSStore.getState().cards, filterConfig);
       }
       if (!pool.length) {
@@ -240,7 +247,9 @@ export function ReviewSessionSetup({
       if (effectiveMaxCount <= 0) { setStartError('أدخل عدداً صحيحاً أكبر من صفر.'); return; }
 
     const selected = pool.slice(0, effectiveMaxCount);
-    let generatedName = suggestedName;
+    const firstPage = selected[0]?.page ?? currentPage;
+    const autoName = portal === 'tahfeez' ? reviewTitle(scope) ?? reviewTitle({type: 'current-page', from: firstPage, to: firstPage}) : undefined;
+    let generatedName = autoName || suggestedName;
     if (!generatedName && !sessionName.trim() && !linkedReviewSession && getDefaultSessionName) {
       try {
         generatedName = (await getDefaultSessionName(scope))?.trim() || '';
@@ -252,9 +261,11 @@ export function ReviewSessionSetup({
       (hostAutoNamed ? hostGeneralSession?.name : '') || fallbackName;
 
     if(selectionOnly){onStartSession(selected,'',name);return;}
-    const firstPage = selected[0]?.page ?? currentPage;
-    const startPage = selected.reduce((min, c) => Math.min(min, c.page), firstPage);
-    const lastPage = selected.reduce((max, c) => Math.max(max, c.page), firstPage);
+    const range = portal === 'tahfeez' ? reviewBounds(scope) : undefined;
+    const startPage = range?.start ?? selected.reduce((min, c) => Math.min(min, c.page), firstPage);
+    const lastPage = range?.end ?? selected.reduce((max, c) => Math.max(max, c.page), firstPage);
+    const reviewFields = portal === 'tahfeez'
+      ? { autoNamed: !sessionName.trim(), reviewScope: scope } : {};
 
     // Identity of this configuration: same portal + type + scope + exact card set.
     const signature = [
@@ -308,7 +319,7 @@ export function ReviewSessionSetup({
           progress: 0,
           status: 'active',
           resumeState: null,
-          quizSettings: { reviewSessionId: existing.id, scopeLabel: scope.type, cardCount: selected.length },
+          quizSettings: { ...reviewFields, reviewSessionId: existing.id, scopeLabel: scope.type, cardCount: selected.length },
         });
         sessionsStore.markSessionResumed(genId);
         sessionsStore.setActiveSession(genId);
@@ -348,15 +359,13 @@ export function ReviewSessionSetup({
     });
     if (generalSessionId) {
       sessionsStore.updateSession(generalSessionId, {
-        // Keep the sessions list in step with the title chosen here; only a
-        // never-typed name or an explicit edit changes it.
-        ...(hostGeneralSession && (hostAutoNamed || sessionName.trim()) ? { name } : {}),
+        name,
         currentPage: firstPage,
         startPage,
         endPage: lastPage,
         status: 'active',
         progress: 0,
-        quizSettings: { reviewSessionId: sessionId, scopeLabel: scope.type, cardCount: selected.length },
+        quizSettings: { ...reviewFields, reviewSessionId: sessionId, scopeLabel: scope.type, cardCount: selected.length },
       });
       sessionsStore.setActiveSession(generalSessionId);
     }
@@ -384,9 +393,10 @@ export function ReviewSessionSetup({
 
     const state = useSRSStore.getState();
     const byId = new Map(state.cards.map(card => [card.id, card]));
+    const restoredScope = savedScope({ type: st.scopeType, from: st.scopeFrom, to: st.scopeTo ?? st.scopeFrom });
     const sessionCards = [...new Set(session.cardIds)]
       .map(id => byId.get(id))
-      .filter((c): c is SRSCard => !!c && (!isCardUsable || isCardUsable(c)));
+      .filter((c): c is SRSCard => !!c && (!isCardUsable || isCardUsable(c, restoredScope)));
 
     if (sessionCards.length === 0) {
       setStartError('تعذّر استئناف الجلسة لأن بطاقاتها غير متاحة. بيانات الجلسة محفوظة.');
@@ -482,8 +492,17 @@ export function ReviewSessionSetup({
 
       {/* Scope */}
       <div className="bg-card border border-border rounded-lg p-3">
-        <SRSScopeSelector scope={scope} onChange={next => { setScope(next); if (next.type === 'flagged') setSessionType('flagged'); }} currentPage={currentPage} showFlagged />
-          {scopePages && ['surah', 'hizb', 'juz'].includes(scope.type) && <p className="text-xs text-muted-foreground mt-2">نطاق الصفحات: {scopePages[0]}–{scopePages[scopePages.length - 1]}، مع احتساب الصفحات المشتركة عند حدود النطاق.</p>}
+        <SRSScopeSelector scope={scope} onChange={next => {
+          setScope(next);
+          const range = reviewBounds(next);
+          if (range) onSelectPage?.(range.start);
+          if (next.type === 'flagged') setSessionType('flagged');
+          else if (portal === 'tahfeez' && next.type !== 'all-due') {
+            setSessionType('scope');
+            setOrder('mushaf');
+          } else if (next.type === 'all-due') setSessionType('due');
+        }} currentPage={currentPage} showFlagged />
+          {scopePages && ['surah', 'hizb', 'juz'].includes(scope.type) && <p className="text-xs text-muted-foreground mt-2">نطاق الصفحات: {scopePages[0]}–{scopePages[scopePages.length - 1]}{portal === 'tahfeez' ? '، تقتصر المراجعة على آيات النطاق المحدد.' : '، مع احتساب الصفحات المشتركة عند حدود النطاق.'}</p>}
       </div>
 
       {/* Title preview — what this session will be saved as */}
@@ -493,7 +512,7 @@ export function ReviewSessionSetup({
           <p className="text-base font-bold text-primary leading-8 break-words" data-testid="session-title-preview-name">{previewName}</p>
           {!sessionName.trim() && suggestedName && <p className="text-[10px] text-muted-foreground">عنوان مقترح من النطاق المختار — يمكنك تغييره من حقل «اسم الجلسة» أدناه.</p>}
           {sessionName.trim() && suggestedName && sessionName.trim() !== suggestedName && (
-            <Button variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal text-xs font-arabic" onClick={() => setSessionName(suggestedName)}>
+            <Button variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal text-xs font-arabic" onClick={() => setSessionName('')}>
               استخدام العنوان المقترح: {suggestedName}
             </Button>
           )}
@@ -599,6 +618,7 @@ export function ReviewSessionSetup({
         </div>
 
         <Button
+          data-testid="start-review"
           onClick={handleStart}
           disabled={!canStart || starting}
           className="w-full gap-2 font-arabic"

@@ -1,6 +1,11 @@
 package app.lovable.p9444b7b6261c4f408a4fa03f717ae338;
 
 import android.Manifest;
+import android.app.Activity;
+import android.net.Uri;
+import android.provider.Settings;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,7 +32,7 @@ import java.util.List;
  *
  * Mirrors the approach that works on-device in the reference app: the system
  * SpeechRecognizer is driven directly with live partial results, Arabic biasing
- * strings and a segmented (continuous) session, and it is relaunched in place
+ * strings and regular recognition turns. It is relaunched in place
  * whenever Android closes the session on silence.
  */
 @CapacitorPlugin(
@@ -45,8 +50,10 @@ public class NoorSpeechPlugin extends Plugin {
     private SpeechRecognizer recognizer;
     private Intent intent;
     private boolean running = false;
+    private int generation = 0;
+    private int silentTurns = 0;
     private boolean restarting = false;
-    private String lastPartial = "";
+    private volatile String lastPartial = "";
 
     // ── public API ──────────────────────────────────────────────────────────
 
@@ -83,6 +90,49 @@ public class NoorSpeechPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openSettings(PluginCall call) {
+        try {
+            getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getContext().getPackageName())));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("SETTINGS_UNAVAILABLE", e);
+        }
+    }
+
+    // Some devices provide the system dictation activity without exposing a
+    // usable continuous RecognitionService. Both modes return real Arabic text.
+    @PluginMethod
+    public void dictate(PluginCall call) {
+        main.post(() -> {
+            Intent prompt = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            prompt.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            prompt.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA");
+            prompt.putExtra(RecognizerIntent.EXTRA_PROMPT, "سمّع الآية أو الكلمات المخفية");
+            prompt.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            try {
+                startActivityForResult(call, prompt, "dictationResult");
+            } catch (Exception e) {
+                call.reject("SERVICE_NOT_AVAILABLE", e);
+            }
+        });
+    }
+
+    @ActivityCallback
+    private void dictationResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null) {
+            call.reject("CANCELLED");
+            return;
+        }
+        ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        JSObject answer = new JSObject();
+        answer.put("text", firstMatch(matches));
+        call.resolve(answer);
+    }
+
+    @PluginMethod
     public void start(final PluginCall call) {
         if (getPermissionState(MIC) != com.getcapacitor.PermissionState.GRANTED) {
             call.reject("INSUFFICIENT_PERMISSIONS");
@@ -105,14 +155,15 @@ public class NoorSpeechPlugin extends Plugin {
             } catch (Exception ignored) { }
         }
 
-        lastPartial = "";
-        running = true;
-
         main.post(() -> {
             try {
                 releaseRecognizer();
+                running = true;
+                silentTurns = 0;
+                restarting = false;
+                lastPartial = "";
                 recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
-                recognizer.setRecognitionListener(listener);
+                recognizer.setRecognitionListener(new Turn(generation));
                 intent = buildIntent(language, biasing, preferOffline);
                 recognizer.startListening(intent);
                 call.resolve();
@@ -125,17 +176,23 @@ public class NoorSpeechPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
-        running = false;
         main.post(() -> {
-            try { if (recognizer != null) recognizer.stopListening(); } catch (Exception ignored) { }
+            running = false;
+            if (recognizer == null || restarting) {
+                releaseRecognizer();
+                emitState("stopped");
+            } else {
+                try { recognizer.stopListening(); }
+                catch (Exception ignored) { releaseRecognizer(); emitState("stopped"); }
+            }
             call.resolve();
         });
     }
 
     @PluginMethod
     public void forceStop(PluginCall call) {
-        running = false;
         main.post(() -> {
+            running = false;
             releaseRecognizer();
             emitState("stopped");
             call.resolve();
@@ -161,17 +218,9 @@ public class NoorSpeechPlugin extends Plugin {
         recognizeIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         recognizeIntent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getContext().getPackageName());
         recognizeIntent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline);
-        // Give the reciter room to breathe between ayahs before Android closes the turn.
-        recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L);
-        recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L);
-        recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 20000L);
-
+        // Use the device's ordinary endpoint detection. Some recognizers
+        // withhold all text for the entire requested minimum recording time.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            // Continuous dictation: one session that keeps emitting segment results.
-            recognizeIntent.putExtra(
-                RecognizerIntent.EXTRA_SEGMENTED_SESSION,
-                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS
-            );
             if (!biasing.isEmpty()) {
                 ArrayList<String> limited = new ArrayList<>(biasing.subList(0, Math.min(biasing.size(), 300)));
                 recognizeIntent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, limited);
@@ -181,6 +230,7 @@ public class NoorSpeechPlugin extends Plugin {
     }
 
     private void releaseRecognizer() {
+        ++generation;
         if (recognizer == null) return;
         try { recognizer.cancel(); } catch (Exception ignored) { }
         try { recognizer.destroy(); } catch (Exception ignored) { }
@@ -191,15 +241,19 @@ public class NoorSpeechPlugin extends Plugin {
     private void scheduleRestart() {
         if (!running || restarting) return;
         restarting = true;
+        final int ticket = generation;
         main.postDelayed(() -> {
+            if (ticket != generation) return;
             restarting = false;
             if (!running) return;
             try {
                 releaseRecognizer();
                 recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
-                recognizer.setRecognitionListener(listener);
+                recognizer.setRecognitionListener(new Turn(generation));
                 recognizer.startListening(intent);
             } catch (Exception error) {
+                running = false;
+                releaseRecognizer();
                 emitError("CLIENT", String.valueOf(error.getMessage()));
             }
         }, RESTART_DELAY_MS);
@@ -221,10 +275,14 @@ public class NoorSpeechPlugin extends Plugin {
     private String best(Bundle results) {
         if (results == null) return "";
         ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (matches == null || matches.isEmpty()) return "";
-        String top = "";
-        for (String value : matches) if (value != null && value.length() > top.length()) top = value;
-        return top;
+        return firstMatch(matches);
+    }
+
+    private static String firstMatch(List<String> matches) {
+        if (matches != null) for (String value : matches) {
+            if (value != null && !value.trim().isEmpty()) return value.trim();
+        }
+        return "";
     }
 
     private static String errorName(int code) {
@@ -238,19 +296,23 @@ public class NoorSpeechPlugin extends Plugin {
             case SpeechRecognizer.ERROR_NO_MATCH: return "NO_MATCH";
             case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "RECOGNIZER_BUSY";
             case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "INSUFFICIENT_PERMISSIONS";
-            case 11: return "LANGUAGE_NOT_SUPPORTED";
-            case 12: return "LANGUAGE_UNAVAILABLE";
-            case 13: return "SERVER_DISCONNECTED";
-            case 14: return "TOO_MANY_REQUESTS";
+            case SpeechRecognizer.ERROR_TOO_MANY_REQUESTS: return "TOO_MANY_REQUESTS";
+            case SpeechRecognizer.ERROR_SERVER_DISCONNECTED: return "SERVER_DISCONNECTED";
+            case SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED: return "LANGUAGE_NOT_SUPPORTED";
+            case SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE: return "LANGUAGE_UNAVAILABLE";
             default: return String.valueOf(code);
         }
     }
 
-    private final RecognitionListener listener = new RecognitionListener() {
-        @Override public void onReadyForSpeech(Bundle params) { emitState("listening"); }
-        @Override public void onBeginningOfSpeech() { emitState("listening"); }
+    private final class Turn implements RecognitionListener {
+        private final int ticket;
+        Turn(int ticket) { this.ticket = ticket; }
+        private boolean current() { return ticket == generation && !restarting; }
+        @Override public void onReadyForSpeech(Bundle params) { if (current()) emitState("listening"); }
+        @Override public void onBeginningOfSpeech() { if (current()) emitState("speaking"); }
 
         @Override public void onRmsChanged(float rmsdB) {
+            if (!current()) return;
             JSObject payload = new JSObject();
             payload.put("level", rmsdB);
             notifyListeners("audioLevel", payload);
@@ -260,49 +322,58 @@ public class NoorSpeechPlugin extends Plugin {
         @Override public void onEndOfSpeech() { }
 
         @Override public void onError(int code) {
+            if (!current()) return;
             String name = errorName(code);
             boolean silence = "NO_MATCH".equals(name) || "SPEECH_TIMEOUT".equals(name);
-            if (running && silence) { scheduleRestart(); return; }
-            if (running && "CLIENT".equals(name)) { scheduleRestart(); return; }
-            emitError(name, name);
-            if (!running) emitState("stopped");
+            if (running && silence && ++silentTurns < 2) { scheduleRestart(); return; }
+            boolean report = running;
+            running = false;
+            releaseRecognizer();
+            if (report) emitError(name, name);
+            else emitState("stopped");
         }
 
         @Override public void onResults(Bundle results) {
+            if (!current()) return;
             String text = best(results);
             if (!text.isEmpty()) {
-                lastPartial = text;
+                silentTurns = 0; lastPartial = text;
                 JSObject payload = new JSObject();
                 payload.put("text", text);
                 notifyListeners("segmentResults", payload);
             }
-            if (running) scheduleRestart(); else emitState("stopped");
+            if (running) scheduleRestart();
+            else { releaseRecognizer(); emitState("stopped"); }
         }
 
         @Override public void onPartialResults(Bundle partialResults) {
+            if (!current()) return;
             String text = best(partialResults);
             if (text.isEmpty()) return;
-            lastPartial = text;
+            silentTurns = 0; lastPartial = text;
             JSObject payload = new JSObject();
             payload.put("text", text);
             notifyListeners("partialResults", payload);
         }
 
         @Override public void onSegmentResults(Bundle segmentResults) {
+            if (!current()) return;
             String text = best(segmentResults);
             if (text.isEmpty()) return;
-            lastPartial = text;
+            silentTurns = 0; lastPartial = text;
             JSObject payload = new JSObject();
             payload.put("text", text);
             notifyListeners("segmentResults", payload);
         }
 
         @Override public void onEndOfSegmentedSession() {
-            if (running) scheduleRestart(); else emitState("stopped");
+            if (!current()) return;
+            if (running) scheduleRestart();
+            else { releaseRecognizer(); emitState("stopped"); }
         }
 
         @Override public void onEvent(int eventType, Bundle params) { }
-    };
+    }
 
     @Override
     protected void handleOnDestroy() {

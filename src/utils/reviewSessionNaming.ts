@@ -1,90 +1,55 @@
-import type { QuranPage } from '@/types/quran';
 import { SURAH_NAMES } from '@/utils/quranPageIndex';
-import { QURAN_QUARTERS, type QuranQuarter } from '@/utils/quranQuarters';
-import { getPageAyahRefs, type AyahRef } from '@/utils/pageAyahRefs';
-import { isActualWord } from '@/utils/distributedBlanking';
-import { normalizeSpeechArabic } from '@/utils/quranSpeechMatch';
-import { pageReferencesMatch, tokenizeReviewPage } from '@/utils/reviewPageTokens';
+import boundaries from '@/data/reviewBoundaries.json';
+import type { SRSScope } from '@/components/SRSScopeSelector';
 
-export interface ReviewSessionNameScope {
-  type: string;
-  from: number;
-  to: number;
+// From the bundled Tanzil metadata and text. Each pair is [page, zero-based
+// verse offset on that page]. The end of a range is the next start, exclusive.
+// Keep this available synchronously, including before the reader is mounted.
+export interface ReviewSessionNameScope { type: string; from: number; to: number }
+export const reviewScopeSizes = { surah: 114, juz: 30, hizb: 60, 'page-range': 604, 'current-page': 604 };
+const names = new Map(Object.entries(SURAH_NAMES).map(([name, n]) => [n, name]));
+
+export function savedScope(value: unknown): SRSScope | undefined {
+  const s = value as ReviewSessionNameScope | undefined;
+  if (!s || !Object.hasOwn(reviewScopeSizes, s.type)) return;
+  const max = reviewScopeSizes[s.type as keyof typeof reviewScopeSizes];
+  if (![s.from, s.to].every(n => Number.isInteger(n) && n >= 1 && n <= max)) return;
+  return { type: s.type as SRSScope['type'], from: Math.min(s.from, s.to), to: Math.max(s.from, s.to) };
 }
 
-type RefsLoader = (page: number) => Promise<AyahRef[]>;
-
-// Waqf/ornament marks are not words in a session title. Keep the Quran text
-// itself untouched; this cleanup is only for the generated display name.
-const TITLE_MARKS = /[﴿﴾()[\]{}۝۞٭؟،۔ۣۖۗۘۙۚۛۜ۟۠ۡۢۤۥۦۧۨ۩۪ۭ۫۬]/g;
-
-function startQuarter(scope: ReviewSessionNameScope): QuranQuarter | undefined {
-  const from = Math.min(scope.from, scope.to);
-  return QURAN_QUARTERS.find((quarter) => scope.type === 'juz'
-    ? quarter.juz === from && quarter.quarter_in_juz === 1
-    : quarter.hizb === from && quarter.quarter_in_hizb === 1);
+export function reviewBounds(value: ReviewSessionNameScope) {
+  const scope = savedScope(value);
+  if (!scope) return;
+  const { type, from, to } = scope;
+  const table = type === 'surah' ? boundaries.surahs :
+    type === 'juz' || type === 'hizb' ? boundaries.ahzab : undefined;
+  const step = type === 'juz' ? 2 : 1;
+  const [start, offset] = table ? table[(from - 1) * step] : [from, 0];
+  const [next, stop] = table ? table[to * step] ?? [605, 0] : [to + 1, 0];
+  const end = stop ? next : next - 1;
+  return { start, end, contains: (page: number, index: number) =>
+    page >= start && page <= end && (page !== start || index >= offset) &&
+    (page !== next || index < stop) };
 }
 
-/** Remove a standalone basmala only when it is not the first ayah of al-Fatiha. */
-function actualStartWords(quarter: QuranQuarter, tokens: string[]): string {
-  const actual = tokens
-    .map((token) => token.replace(TITLE_MARKS, '').trim())
-    .filter((token) => isActualWord(token));
-  const firstFour = normalizeSpeechArabic(actual.slice(0, 4).join(' '));
-  const withoutBasmala = quarter.surah !== 1 && quarter.ayah === 1 && firstFour === 'بسم الله الرحمن الرحيم'
-    ? actual.slice(4)
-    : actual;
-  return withoutBasmala.slice(0, 3).join(' ').trim();
-}
-
-async function wordsAtQuarterStart(
-  quarter: QuranQuarter,
-  pages: QuranPage[],
-  loadRefs: RefsLoader,
-): Promise<string> {
-  const page = pages.find((candidate) => candidate.pageNumber === quarter.page);
-  if (page) {
-    try {
-      const parsed = tokenizeReviewPage(page.text, page.pageNumber);
-      const refs = await loadRefs(page.pageNumber);
-      if (pageReferencesMatch(parsed.verseNumbers, refs)) {
-        const index = refs.findIndex((ref) => ref.surah === quarter.surah && ref.ayah === quarter.ayah);
-        const words = actualStartWords(quarter, parsed.ayahGroups[index]?.map((token) => token.text) ?? []);
-        if (words) return words;
-      }
-    } catch {
-      // The bundled quarter metadata remains a safe title fallback if a custom
-      // page text cannot be aligned with the verse reference index.
-    }
+export function reviewTitle(value: ReviewSessionNameScope): string | null {
+  const scope = savedScope(value);
+  if (!scope) return null;
+  const { type, from, to } = scope;
+  const range = from === to ? String(from) : from + '–' + to;
+  if (type === 'surah') return 'سورة ' + names.get(from) + (to === from ? '' : ' إلى سورة ' + names.get(to));
+  if (type === 'juz' || type === 'hizb') {
+    const opening = boundaries.openings[(from - 1) * (type === 'juz' ? 2 : 1)];
+    return opening + ' — ' + (type === 'juz' ? 'الجزء ' : 'الحزب ') + range;
   }
-  return quarter.start_words.replace(TITLE_MARKS, '').trim();
+  const i = boundaries.surahs.findIndex(([page, index]) => page > from || (page === from && index > 0));
+  return 'سورة ' + names.get(i < 0 ? 114 : i) + ' — ص ' + range;
 }
 
-/**
- * Builds a descriptive name only for a newly-created tahfeez review session.
- * Juz/hizb names use the actual first words at that scope's verse boundary,
- * never a generic al-Fatiha placeholder. Existing sessions do not call this
- * helper when their saved name is restored.
- */
-export async function buildTahfeezReviewSessionName(
-  scope: ReviewSessionNameScope,
-  pages: QuranPage[],
-  loadRefs: RefsLoader = getPageAyahRefs,
-): Promise<string | null> {
-  const from = Math.min(scope.from, scope.to);
-  const to = Math.max(scope.from, scope.to);
-
-  if (scope.type === 'surah' && from === to) {
-    const name = Object.entries(SURAH_NAMES).find(([, number]) => number === from)?.[0];
-    return name ? `سورة ${name}` : null;
-  }
-
-  if (scope.type !== 'juz' && scope.type !== 'hizb') return null;
-  const quarter = startQuarter(scope);
-  if (!quarter) return null;
-
-  const label = scope.type === 'juz' ? 'الجزء' : 'الحزب';
-  const range = from === to ? `${label} ${from}` : `${label} ${from}–${to}`;
-  const words = await wordsAtQuarterStart(quarter, pages, loadRefs);
-  return words ? `${range} — ${words}` : range;
+export function automaticReviewName(name: string, flag: unknown) {
+  if (typeof flag === 'boolean') return flag;
+  return /^(?:مراجعة الحفظ|تحفيظ)\s*[-—]\s*[\d٠-٩\u200e\u200f]/.test(name) ||
+    /^(?:الجزء|الحزب) [\d٠-٩]+(?:–[\d٠-٩]+)? — /.test(name);
 }
+
+export const buildTahfeezReviewSessionName = reviewTitle;

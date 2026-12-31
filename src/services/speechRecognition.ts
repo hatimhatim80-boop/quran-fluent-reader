@@ -1,13 +1,8 @@
 /**
  * The single speech-recognition path in this project.
  *
- * Android only, through the in-app NoorSpeech plugin, which drives the system
- * `android.speech.SpeechRecognizer` directly: ar-SA, live partial results,
- * Quran contextual biasing strings and a continuous session that reopens on
- * silence — the same mechanism the working Study Noor build uses.
- *
- * There is no web fallback and no second provider: on any other platform the
- * recitation UI reports "unavailable" instead of silently using a weaker path.
+ * Android uses the in-app NoorSpeech plugin. Browser sessions use Web Speech.
+ * Each mounted hook owns its callbacks, with one active recorder at a time.
  */
 import { Capacitor } from '@capacitor/core';
 
@@ -17,6 +12,7 @@ export type PermissionResult = 'granted' | 'denied' | 'prompt';
 export type NetworkRequirement = 'required' | 'optional' | 'unknown';
 
 export interface RecognitionCallbacks {
+  onSpeechDetected?: () => void;
   onPartialResult?: (text: string) => void;
   onFinalResult?: (text: string) => void;
   onStateChange?: (state: MicState) => void;
@@ -63,9 +59,9 @@ export function mergeTranscript(base: string, addition: string): string {
 
 const unavailableMessage = 'التعرف الصوتي غير متاح حاليًا — يمكنك التسميع لنفسك واعتماد الحفظ يدويًا.';
 const startErrorMessage = 'تعذّر تشغيل الميكروفون — أعد المحاولة.';
-const noPartialMessage = 'لم يصل أي صوت من الميكروفون خلال ٨ ثوانٍ — تحقق من إذن الميكروفون ثم أعد المحاولة.';
-const NO_PARTIAL_TIMEOUT_MS = 8000;
-const STOP_GUARD_MS = 1500;
+const noPartialMessage = 'لم تصل نتيجة من خدمة التعرف. جرّب التسميع بميكروفون النظام.';
+const NO_PARTIAL_TIMEOUT_MS = 18000;
+const STOP_GUARD_MS = 3500;
 
 /** Android SpeechRecognizer error codes, mapped to text the reciter can act on. */
 const androidErrorText: Record<string, string> = {
@@ -78,10 +74,11 @@ const androidErrorText: Record<string, string> = {
   '7': 'لم يُتعرَّف على أي كلام — أعد التسميع بصوت أوضح.',
   '8': 'خدمة التعرف مشغولة بتطبيق آخر — أغلقه ثم أعد المحاولة.',
   '9': 'إذن الميكروفون غير ممنوح — امنح الإذن من إعدادات التطبيق.',
-  '11': 'اللغة العربية غير مثبَّتة في خدمة التعرف — ثبّتها من إعدادات الصوت في الهاتف.',
-  '12': 'حزمة اللغة العربية غير متاحة على الجهاز — نزّلها من إعدادات التعرف الصوتي.',
-  '13': 'انقطع الاتصال بخدمة التعرف — أعد المحاولة.',
-  '14': 'طلبات كثيرة على خدمة التعرف — انتظر قليلًا ثم أعد المحاولة.',
+  '12': 'اللغة العربية غير مثبَّتة في خدمة التعرف — ثبّتها من إعدادات الصوت في الهاتف.',
+  '13': 'حزمة اللغة العربية غير متاحة على الجهاز — نزّلها من إعدادات التعرف الصوتي.',
+  '11': 'انقطع الاتصال بخدمة التعرف — أعد المحاولة.',
+  '10': 'طلبات كثيرة على خدمة التعرف — انتظر قليلًا ثم أعد المحاولة.',
+  TOO_MANY_REQUESTS: 'طلبات كثيرة على خدمة التعرف. انتظر قليلًا ثم أعد المحاولة.',
   AUDIO: 'تعذّر تسجيل الصوت من الميكروفون.',
   CLIENT: 'تعذّر بدء خدمة الميكروفون على الجهاز — أغلق المحاولة وأعدها.',
   INSUFFICIENT_PERMISSIONS: 'إذن الميكروفون غير ممنوح — امنحه من إعدادات التطبيق.',
@@ -105,12 +102,14 @@ function nativeErrorMessage(error: unknown): string {
   const embedded = message.match(/\b(\d{1,2})\b/)?.[1];
   if (embedded && androidErrorText[embedded]) return androidErrorText[embedded];
   if (/permission/.test(message)) return androidErrorText['9'];
-  if (/language/.test(message)) return androidErrorText['11'];
+  if (/language/.test(message)) return androidErrorText['12'];
   return /network|unavailable|not available|no match|service/.test(message) ? unavailableMessage : startErrorMessage;
 }
 
 interface NoorSpeechPlugin {
   available(): Promise<{ available: boolean; onDeviceAvailable?: boolean; sdk?: number }>;
+  dictate(): Promise<{ text: string }>;
+  openSettings(): Promise<void>;
   checkMicPermission(): Promise<{ microphone: string }>;
   requestMicPermission(): Promise<{ microphone: string }>;
   start(options: { language: string; contextualStrings?: string[]; preferOffline?: boolean }): Promise<void>;
@@ -130,6 +129,23 @@ async function getNoorPlugin(): Promise<NoorSpeechPlugin> {
   return noorPlugin;
 }
 
+export async function showSpeechSettings() {
+  await (await getNoorPlugin()).openSettings();
+}
+
+export async function dictateInAndroid(): Promise<string> {
+  const owner = {};
+  if (!acquire(owner)) throw new Error(androidErrorText['8']);
+  try {
+    const { text } = await (await getNoorPlugin()).dictate();
+    return text?.trim() || '';
+  } catch (error) {
+    const message = String((error as Error)?.message);
+    if (message.includes('CANCELLED')) return '';
+    throw new Error('تعذّر فتح ميكروفون النظام. تحقق من تفعيل خدمة التعرّف على الكلام في أندرويد.');
+  } finally { release(owner); }
+}
+
 class NoorNativeProvider implements QuranSpeechRecognitionProvider {
   readonly id = 'native' as const;
   readonly name = 'التعرف الصوتي الأصلي في أندرويد';
@@ -142,6 +158,8 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
   private stopRequested = false;
   private finalDelivered = false;
   private gotPartial = false;
+  private finished = Promise.resolve();
+  private resolveFinished: () => void = () => {};
   private partialTimer: ReturnType<typeof setTimeout> | null = null;
   private guardTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -201,6 +219,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
   async startListening(language: string, callbacks: RecognitionCallbacks, options: RecognitionOptions = {}): Promise<boolean> {
     if (this.lifecycle !== 'idle' || !acquire(this)) return false;
     this.lifecycle = 'starting';
+    this.finished = new Promise<void>(resolve => { this.resolveFinished = resolve; });
     this.callbacks = callbacks;
     this.committed = '';
     this.interim = '';
@@ -209,8 +228,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     this.gotPartial = false;
     try {
       const plugin = await getNoorPlugin();
-      // No listener from a previous attempt may survive into this session.
-      await plugin.removeAllListeners();
+      if (this.finalDelivered || this.stopRequested) { await this.finish(); return false; }
       this.listeners = [
         await plugin.addListener('partialResults', data => {
           const text = String(data?.text || '');
@@ -234,7 +252,11 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
         // Proves Android's recognizer actually owns the microphone.
         await plugin.addListener('audioLevel', () => this.markListening()),
         await plugin.addListener('listeningState', data => {
-          // The plugin reopens itself on silence; 'stopped' only arrives when we asked.
+          if (data?.state === 'speaking') {
+            this.callbacks.onSpeechDetected?.();
+            // A recognizer can withhold all text until the speaker pauses.
+            this.clearPartialTimer();
+          }
           if (data?.state === 'stopped') { if (this.stopRequested) void this.finish(); return; }
           this.markListening();
         }),
@@ -246,16 +268,18 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
           void this.finish();
         }),
       ];
+      if (this.finalDelivered || this.stopRequested) { await this.clearListeners(); await this.finish(); return false; }
       await plugin.start({
         language: language.toLowerCase().startsWith('ar') ? language : 'ar-SA',
         contextualStrings: (options.contextualStrings || []).filter(Boolean).slice(0, 300),
       });
+      if (this.finalDelivered || this.stopRequested) return false;
       this.markListening();
       this.clearPartialTimer();
       this.partialTimer = setTimeout(() => {
         if (this.finalDelivered || this.gotPartial) return;
         this.callbacks.onError?.(noPartialMessage);
-        void this.forceStopAndFinish();
+        void this.stopListening();
       }, NO_PARTIAL_TIMEOUT_MS);
       return true;
     } catch (error) {
@@ -267,9 +291,8 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
   private clearPartialTimer() { if (this.partialTimer) clearTimeout(this.partialTimer); this.partialTimer = null; }
   private clearTimers() { this.clearPartialTimer(); if (this.guardTimer) clearTimeout(this.guardTimer); this.guardTimer = null; }
   private async clearListeners() {
-    for (const listener of this.listeners) { try { listener.remove(); } catch { /* already gone */ } }
-    this.listeners = [];
-    try { await (await getNoorPlugin()).removeAllListeners(); } catch { /* already gone */ }
+    const listeners = this.listeners.splice(0);
+    for (const listener of listeners) { try { await listener.remove(); } catch { /* already gone */ } }
   }
   private async forceStopAndFinish() {
     this.stopRequested = true;
@@ -284,7 +307,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     this.clearTimers();
     try {
       const last = await (await getNoorPlugin()).getLastPartialResult();
-      if (last?.text) this.committed = mergeTranscript(this.committed, String(last.text));
+      if (last?.text && !this.interim && !this.committed) this.interim = String(last.text);
     } catch { /* keep what we already have */ }
     const result = mergeTranscript(this.committed, this.interim).trim();
     await this.clearListeners();
@@ -292,6 +315,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     release(this);
     this.callbacks.onStateChange?.('completed');
     this.callbacks.onFinalResult?.(result);
+    this.resolveFinished();
   }
   private async failStart(error: unknown) {
     if (this.finalDelivered) return;
@@ -303,29 +327,24 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     release(this);
     this.callbacks.onError?.(nativeErrorMessage(error), error);
     this.callbacks.onStateChange?.('error');
+    this.resolveFinished();
   }
   async stopListening() {
-    if (this.lifecycle === 'idle' || this.finalDelivered) return;
+    if (this.lifecycle === 'idle' || this.finalDelivered || this.stopRequested) return this.finished;
     this.stopRequested = true;
     this.lifecycle = 'stopping';
     this.callbacks.onStateChange?.('processing');
     this.clearPartialTimer();
-    try { await (await getNoorPlugin()).stop(); } catch (error) { console.error('[speech/noor] stop failed', error); }
-    if (this.guardTimer) clearTimeout(this.guardTimer);
     this.guardTimer = setTimeout(() => { void this.forceStopAndFinish(); }, STOP_GUARD_MS);
+    try { await (await getNoorPlugin()).stop(); }
+    catch { await this.forceStopAndFinish(); }
+    await this.finished;
   }
   async dispose() {
-    this.stopRequested = true;
-    this.clearTimers();
-    if (this.lifecycle !== 'idle') {
-      try { await (await getNoorPlugin()).forceStop(); } catch (error) { console.error('[speech/noor] dispose failed', error); }
-    }
-    this.finalDelivered = true;
-    await this.clearListeners();
-    this.committed = '';
-    this.interim = '';
-    this.lifecycle = 'idle';
-    release(this);
+    this.callbacks = {};
+    if (this.lifecycle === 'idle' || this.finalDelivered) return this.finished;
+    await this.forceStopAndFinish();
+    await this.finished;
   }
 }
 
@@ -481,7 +500,7 @@ class NoProvider implements QuranSpeechRecognitionProvider {
 
 const browserUnsupportedMessage = 'التسميع الصوتي غير مدعوم في هذا المتصفح — افتح تطبيق أندرويد أو متصفح Chrome. [التشخيص: لا يوجد SpeechRecognition في المتصفح]';
 
-let cachedProvider: QuranSpeechRecognitionProvider | null = null;
+
 /**
  * Inside the Android app the native engine is always the provider: whether it
  * can listen is decided (and explained) when the reciter taps, not by an
@@ -489,10 +508,9 @@ let cachedProvider: QuranSpeechRecognitionProvider | null = null;
  * so the next tap asks again.
  */
 export async function getSpeechProvider(): Promise<QuranSpeechRecognitionProvider> {
-  if (cachedProvider) return cachedProvider;
-  if (Capacitor.isNativePlatform()) return (cachedProvider = new NoorNativeProvider());
+  if (Capacitor.isNativePlatform()) return new NoorNativeProvider();
   const web = new WebSpeechProvider();
-  if (await web.isAvailable()) return (cachedProvider = web);
+  if (await web.isAvailable()) return web;
   return new NoProvider();
 }
 

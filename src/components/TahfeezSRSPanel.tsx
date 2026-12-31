@@ -15,7 +15,7 @@ import { normalizeArabic } from '@/utils/quranParser';
 import { getHiddenWordCountForAyah, getHiddenWordTokensForAyah } from '@/utils/tahfeezSrsWordBlanking';
 
 import { tokenizeReviewPage, legacyFatihaGroupMatches, pageReferencesMatch } from '@/utils/reviewPageTokens';
-import { buildTahfeezReviewSessionName } from '@/utils/reviewSessionNaming';
+import { reviewBounds, reviewTitle } from '@/utils/reviewSessionNaming';
 import { getTahfeezReviewRecitationWords } from '@/utils/tahfeezReviewRecitation';
 function formatArabicNumber(value: number): string { return new Intl.NumberFormat('ar-SA').format(value); }
 function buildAyahStableId(page: number, index: number): string { return `ayah_${page}_${index}`; }
@@ -105,27 +105,30 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
     });
   }, [cardsReady, cards, pageMap, parsedPages]);
 
-  const isCardUsable = useCallback((card: SRSCard) => {
+  const isCardUsable = useCallback((card: SRSCard, scope?: SRSScope) => {
     const data = parsedPages(card.page);
     if (!data) return false;
+    const range = scope && reviewBounds(scope);
     if (card.type === 'tahfeez-ayah') {
       const index = card.meta?.ayahIndex;
-      return typeof index === 'number' && Number.isInteger(index) && !!data.ayahGroups[index]?.length
+      return typeof index === 'number' && Number.isInteger(index) && !!data.ayahGroups[index]?.length && (!range || range.contains(card.page, index))
         && card.meta?.ayahStableId === buildAyahStableId(card.page, index)
         && data.verseNumbers[index] != null && (card.page !== 1 || card.meta?.tokenizationVersion === 2 || legacyFatihaGroupMatches(pageMap.get(1)?.text ?? '', index));
     }
     if (card.type === 'tahfeez-word') {
-      return data.allWordTokens.some(word => word.key === card.contentKey &&
-        (!card.meta?.wordText || normalizeArabic(word.text, 'aggressive') === normalizeArabic(String(card.meta.wordText), 'aggressive')));
+      return data.ayahGroups.some((group, index) => (!range || range.contains(card.page, index)) &&
+        group.some(word => word.key === card.contentKey &&
+        (!card.meta?.wordText || normalizeArabic(word.text, 'aggressive') === normalizeArabic(String(card.meta.wordText), 'aggressive'))));
     }
     return false;
   }, [parsedPages, pageMap]);
 
   const totalCards = cards.filter(c => c.type === srsType && isCardUsable(c)).length;
 
-  const handleAutoGenerate = useCallback((pages: number[]) => {
+  const handleAutoGenerate = useCallback((pages: number[], scope?: SRSScope) => {
+    const range = scope && reviewBounds(scope);
     if (!cardsReady) return 0;
-    const known = new Set(useSRSStore.getState().cards.filter(isCardUsable).map(c => `${c.type}:${c.page}:${c.contentKey}`));
+    const known = new Set(useSRSStore.getState().cards.filter(c => isCardUsable(c)).map(c => `${c.type}:${c.page}:${c.contentKey}`));
     const candidates: Parameters<typeof addCards>[0] = [];
     for (const pg of new Set(pages)) {
       const parsed = parsedPages(pg);
@@ -133,29 +136,38 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
       if (reviewLevel === 'ayah') {
         parsed.ayahGroups.forEach((group, idx) => {
           const contentKey = buildAyahStableId(pg, idx);
-          if (parsed.verseNumbers[idx] == null || known.has(`tahfeez-ayah:${pg}:${contentKey}`)) return;
+          if ((range && !range.contains(pg, idx)) || parsed.verseNumbers[idx] == null || known.has(`tahfeez-ayah:${pg}:${contentKey}`)) return;
           candidates.push({ id: pg === 1 ? `tahfeez_ayah_1_v2_${idx}` : `tahfeez_ayah_${pg}_${idx}`, type: 'tahfeez-ayah', page: pg, contentKey,
             label: `ص${pg} — آية ${idx + 1}`, meta: { ayahIndex: idx, wordCount: group.length, ayahStableId: contentKey, tokenizationVersion: 2 } });
         });
       } else {
-        parsed.allWordTokens.forEach(tok => {
-          if (known.has(`tahfeez-word:${pg}:${tok.key}`)) return;
-          candidates.push({ id: `tahfeez_word_${pg}_${tok.key}`, type: 'tahfeez-word', page: pg, contentKey: tok.key,
-            label: `ص${pg} — كلمة مراجعة`, meta: { wordText: tok.text, lineIdx: tok.lineIdx, tokenIdx: tok.tokenIdx, reviewItemId: `word_${pg}_${tok.key}` } });
+        parsed.ayahGroups.forEach((group, index) => {
+          if (range && !range.contains(pg, index)) return;
+          group.forEach(tok => {
+            if (known.has(`tahfeez-word:${pg}:${tok.key}`)) return;
+            candidates.push({ id: `tahfeez_word_${pg}_${tok.key}`, type: 'tahfeez-word', page: pg, contentKey: tok.key,
+              label: `ص${pg} — كلمة مراجعة`, meta: { wordText: tok.text, lineIdx: tok.lineIdx, tokenIdx: tok.tokenIdx, reviewItemId: `word_${pg}_${tok.key}` } });
+          });
         });
       }
     }
     return addCards(candidates);
   }, [cardsReady, parsedPages, reviewLevel, addCards, isCardUsable]);
 
-  const getMissingCardCount = useCallback((pages: number[]) => {
+  const getMissingCardCount = useCallback((pages: number[], scope?: SRSScope) => {
+    const range = scope && reviewBounds(scope);
     const known = new Set(cards.filter(c => c.type === srsType && isCardUsable(c)).map(c => `${c.page}:${c.contentKey}`));
     let missing = 0;
     for (const pg of new Set(pages)) {
       const parsed = parsedPages(pg);
       if (!parsed) continue;
-      const keys = reviewLevel === 'ayah' ? parsed.ayahGroups.flatMap((_, idx) => parsed.verseNumbers[idx] == null ? [] : [buildAyahStableId(pg, idx)]) : parsed.allWordTokens.map(w => w.key);
-      for (const key of keys) if (!known.has(`${pg}:${key}`)) missing++;
+      parsed.ayahGroups.forEach((group, index) => {
+        if (range && !range.contains(pg, index)) return;
+        const keys = reviewLevel === 'ayah'
+          ? (parsed.verseNumbers[index] == null ? [] : [buildAyahStableId(pg, index)])
+          : group.map(word => word.key);
+        for (const key of keys) if (!known.has(`${pg}:${key}`)) missing++;
+      });
     }
     return missing;
   }, [cards, srsType, parsedPages, reviewLevel, isCardUsable]);
@@ -240,10 +252,7 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
     distributionSeed,
   ]);
 
-  const getDefaultSessionName = useCallback(
-    (scope: SRSScope) => buildTahfeezReviewSessionName(scope, allPages),
-    [allPages],
-  );
+  const getDefaultSessionName = reviewTitle;
 
   /** Exact surah/ayah of the card — keeps recitation matched to the text. */
   const getCardAyahRef = useCallback(async (card: SRSCard): Promise<AyahRef | null> => {
@@ -292,13 +301,15 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
       portal="tahfeez"
       currentPage={currentPage}
       onStartSession={handleStartSession}
+      onSelectPage={onNavigateToPage}
+      extraSettings={<TahfeezSessionReviewSettings />}
       cardTypeFilter={srsType}
       onAutoGenerateCards={handleAutoGenerate}
       getMissingCardCount={getMissingCardCount}
       getDefaultSessionName={getDefaultSessionName}
       resumeSessionId={resumeSessionId}
       allowInlineResume={!resumeSessionId}
-      autoResume={!resumeSuppressed}
+      autoResume={!resumeSuppressed && new URLSearchParams(window.location.search).get('editReview') !== '1'}
       sourceReady={cardsReady && allPages.length > 0}
       isCardUsable={isCardUsable}
       headerContent={

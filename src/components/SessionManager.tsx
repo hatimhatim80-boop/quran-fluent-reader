@@ -108,7 +108,7 @@ function SessionCard({ session, onContinue }: { session: Session; onContinue: (s
           }
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-arabic font-semibold text-foreground truncate">{session.name}</p>
+          <p className="text-sm font-arabic font-semibold text-foreground break-words leading-6">{session.name}</p>
           <p className="text-[10px] font-arabic text-muted-foreground">
             ص {session.currentPage}
             {session.endPage && ` → ${session.endPage}`}
@@ -405,7 +405,7 @@ export function SessionManager() {
             }
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-arabic font-semibold text-foreground truncate">{session.name}</p>
+            <p className="text-sm font-arabic font-semibold text-foreground break-words leading-6">{session.name}</p>
             <p className="text-[10px] font-arabic text-muted-foreground">
               ص {session.currentPage}{session.endPage && ` → ${session.endPage}`}
             </p>

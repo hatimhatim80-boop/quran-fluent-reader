@@ -60,9 +60,10 @@ export function JuzQuartersAccordion({
             <div key={juz.number} className={`rounded-lg border ${isExp ? 'border-border' : 'border-transparent'} overflow-hidden`}>
               <div className={`flex items-stretch ${isAct ? 'bg-primary/15 text-primary font-bold' : `hover:bg-muted/60 ${juzMastery.bgClass}`}`}>
                 <button
-                  onClick={() => setExpanded(isExp ? null : juz.number)}
+                  onClick={() => onSelectJuz ? onSelectJuz(juz.number, juz.page) : setExpanded(isExp ? null : juz.number)}
+                  aria-pressed={onSelectJuz ? isAct : undefined}
                   className={`flex-1 flex items-center gap-2 ${pad} text-xs font-arabic transition-colors`}
-                  aria-expanded={isExp}
+                  aria-expanded={onSelectJuz ? undefined : isExp}
                 >
                   <span className="w-6 h-6 rounded-full bg-muted/80 flex items-center justify-center text-[10px] font-mono text-muted-foreground shrink-0">
                     {juz.number}
@@ -79,14 +80,15 @@ export function JuzQuartersAccordion({
                       {juzMastery.label}
                     </span>
                   )}
-                  <ChevronDown className={`w-3.5 h-3.5 mr-auto transition-transform ${isExp ? 'rotate-180' : ''}`} />
+                  {!onSelectJuz && <ChevronDown className={`w-3.5 h-3.5 mr-auto transition-transform ${isExp ? 'rotate-180' : ''}`} />}
                 </button>
                 {onSelectJuz && (
                   <button
-                    onClick={(e) => { e.stopPropagation(); onSelectJuz(juz.number, juz.page); }}
+                    onClick={() => setExpanded(isExp ? null : juz.number)}
+                    aria-expanded={isExp} aria-label={'أرباع الجزء ' + juz.number}
                     className="px-2 text-[10px] text-muted-foreground hover:text-primary border-r border-border/50 font-arabic"
                   >
-                    اختر الجزء
+                    الأرباع <ChevronDown className="inline w-4 h-4" />
                   </button>
                 )}
               </div>

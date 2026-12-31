@@ -10,7 +10,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeArabic } from '@/utils/quranParser';
-import { useSpeech } from '@/hooks/useSpeech';
+import { useSpeech, openNativeAppSettings } from '@/hooks/useSpeech';
+import { dictateInAndroid } from '@/services/speechRecognition';
 
 export type RecitationStatus =
   | 'idle'
@@ -24,6 +25,7 @@ export type RecitationStatus =
 
 export interface UseRecitationAnswerOptions {
   words: string[];
+  cardKey?: string;
   enabled?: boolean;
   onComplete?: () => void;
 }
@@ -33,6 +35,11 @@ export interface UseRecitationAnswerReturn {
   total: number;
   completed: boolean;
   isListening: boolean;
+  native: boolean;
+  detected: boolean;
+  permissionDenied: boolean;
+  openSettings: () => void;
+  dictate: () => Promise<void>;
   supported: boolean;
   status: RecitationStatus;
   lastHeard: string;
@@ -46,10 +53,6 @@ type WordState = 'pending' | 'current' | 'correct' | 'error';
 
 function normalizeWord(text: string): string {
   return normalizeArabic(text, 'aggressive').replace(/\s+/g, '');
-}
-
-function stripLeadingParticles(text: string): string {
-  return text.replace(/^(?:و|ف|ل|ب|ك)+/, '');
 }
 
 function levenshtein(a: string, b: string): number {
@@ -76,29 +79,17 @@ function matchesWord(expected: string, spoken: string): boolean {
   const heard = normalizeWord(spoken);
   if (!target || !heard) return false;
 
-  const targetWithoutParticle = stripLeadingParticles(target);
-  const heardWithoutParticle = stripLeadingParticles(heard);
-
-  if (
-    heard === target ||
-    heardWithoutParticle === target ||
-    heard === targetWithoutParticle ||
-    heardWithoutParticle === targetWithoutParticle
-  ) return true;
-
-  // Avoid making short stop-words match arbitrary longer recognizer output.
-  if (targetWithoutParticle.length >= 4) {
-    if (heard.includes(targetWithoutParticle) || heardWithoutParticle.includes(targetWithoutParticle)) return true;
-    if (targetWithoutParticle.includes(heardWithoutParticle) && heardWithoutParticle.length >= 3) return true;
-  }
-
-  const tolerance = targetWithoutParticle.length >= 6 ? 2 : 1;
-  return targetWithoutParticle.length >= 3 &&
-    levenshtein(heardWithoutParticle, targetWithoutParticle) <= tolerance;
+  if (target === heard) return true;
+  // Uthmani miniature alif is not always written in ordinary dictation.
+  if (expected.includes('ٰ') && normalizeWord(expected.replace(/ٰ/g, 'ا')) === heard) return true;
+  if (target.length >= 4 && /^(و|ف)/.test(target) && heard === target.slice(1)) return true;
+  // Do not turn short, distinct words such as "لا" and "ما" into matches.
+  return Math.min(target.length, heard.length) >= 5 && levenshtein(heard, target) <= 1;
 }
 
 export function useRecitationAnswer({
   words,
+  cardKey,
   enabled = true,
   onComplete,
 }: UseRecitationAnswerOptions): UseRecitationAnswerReturn {
@@ -118,6 +109,8 @@ export function useRecitationAnswer({
 
   const positionRef = useRef(0);
   const activeRef = useRef(false);
+  const attempt = useRef(0);
+  const inDialog = useRef(false);
   const lastTranscriptRef = useRef('');
   const lastConsumedTokenIdxRef = useRef(0);
   const consumedTranscriptPrefixRef = useRef('');
@@ -146,7 +139,7 @@ export function useRecitationAnswer({
   }, [clearMismatchTimer, makeInitialStates]);
 
   const handleTranscript = useCallback((heard: string) => {
-    if (!activeRef.current || !heard.trim()) return;
+    if (!activeRef.current || !enabledRef.current || !heard.trim()) return;
 
     const heardNormalized = normalizeArabic(heard, 'aggressive');
     if (!heardNormalized || heardNormalized === lastTranscriptRef.current) return;
@@ -186,14 +179,8 @@ export function useRecitationAnswer({
         const matchedToken = heardTokens[matchedTokenIndex];
         // Do not advance when the recognizer is merely repeating the previous
         // word while the student has not yet said the current one.
-        if (previousExpected && matchedToken) {
-          const previousNormalized = normalizeWord(previousExpected);
-          const currentNormalized = normalizeWord(expected);
-          if (matchesWord(previousExpected, matchedToken) &&
-              levenshtein(previousNormalized, currentNormalized) > 1) {
-            continue;
-          }
-        }
+        if (previousExpected && normalizeWord(previousExpected) === matchedToken &&
+            normalizeWord(expected) !== matchedToken) continue;
         return matchedTokenIndex;
       }
       return -1;
@@ -230,7 +217,7 @@ export function useRecitationAnswer({
       if (nextPosition >= wordsRef.current.length) {
         activeRef.current = false;
         setStatus('completed');
-        void speech.stop();
+        if (!inDialog.current) void speech.stop();
         onCompleteRef.current?.();
       } else {
         setStatus('correct');
@@ -255,9 +242,11 @@ export function useRecitationAnswer({
     }, 700);
   }, [clearMismatchTimer, speech.stop]);
 
-  const wordSignature = words.join('\u0001');
+  const wordSignature = (cardKey ?? '') + '\u0000' + words.join('\u0001');
 
   useEffect(() => {
+    attempt.current++;
+    inDialog.current = false;
     activeRef.current = false;
     void speech.stop();
     resetState();
@@ -267,11 +256,11 @@ export function useRecitationAnswer({
   }, [wordSignature]);
 
   useEffect(() => {
-    if (speech.transcript) handleTranscript(speech.transcript);
+    if (!inDialog.current && speech.transcript) handleTranscript(speech.transcript);
   }, [speech.transcript, handleTranscript]);
 
   useEffect(() => {
-    if (!speech.error) return;
+    if (!speech.error || !activeRef.current || inDialog.current) return;
     setLocalError(speech.error);
     if (activeRef.current) setStatus('error');
   }, [speech.error]);
@@ -279,8 +268,11 @@ export function useRecitationAnswer({
   const start = useCallback(async (): Promise<boolean> => {
     if (!enabledRef.current || wordsRef.current.length === 0) return false;
 
+    const ticket = ++attempt.current;
     activeRef.current = false;
     await speech.stop();
+    if (ticket !== attempt.current || !enabledRef.current) return false;
+    inDialog.current = false;
     resetState();
     setStatus('starting');
     activeRef.current = true;
@@ -288,6 +280,7 @@ export function useRecitationAnswer({
     const started = await speech.start('ar-SA', {
       contextualStrings: wordsRef.current.slice(0, 300),
     });
+    if (ticket !== attempt.current || !activeRef.current) return false;
     if (!started) {
       activeRef.current = false;
       setStatus(speech.isSupported ? 'error' : 'unsupported');
@@ -297,24 +290,71 @@ export function useRecitationAnswer({
     return true;
   }, [resetState, speech.isSupported, speech.start, speech.stop]);
 
-  const stop = useCallback(async (): Promise<void> => {
-    activeRef.current = false;
+  // A normal Stop requests the final Android result. A new card or a
+  // manual reveal invalidates the attempt instead of scoring a late result.
+  const stop = useCallback(async () => {
+    const ticket = attempt.current;
     clearMismatchTimer();
     await speech.stop();
-    setStatus('idle');
-  }, [clearMismatchTimer, speech.stop]);
-
-  const reset = useCallback(async (): Promise<void> => {
+    if (ticket !== attempt.current || !activeRef.current || inDialog.current) return;
+    handleTranscript(speech.transcriptRef.current || '');
     activeRef.current = false;
-    await speech.stop();
+    if (positionRef.current < wordsRef.current.length) {
+      setStatus('try_again');
+      if (!lastTranscriptRef.current) setLocalError('لم يصل نص من الميكروفون. أعد المحاولة أو استخدم ميكروفون النظام.');
+    }
+  }, [clearMismatchTimer, speech.stop, speech.transcriptRef, handleTranscript]);
+
+  const reset = useCallback(async () => {
+    ++attempt.current;
+    activeRef.current = false;
+    inDialog.current = false;
     resetState();
+    await speech.stop();
   }, [resetState, speech.stop]);
 
+  const dictate = useCallback(async () => {
+    if (!enabledRef.current || !wordsRef.current.length || inDialog.current) return;
+    const ticket = ++attempt.current;
+    activeRef.current = false;
+    await speech.stop();
+    if (ticket !== attempt.current || !enabledRef.current) return;
+    inDialog.current = true;
+    activeRef.current = true;
+    resetState();
+    setStatus('starting');
+    try {
+      const result = await dictateInAndroid();
+      if (ticket !== attempt.current || !enabledRef.current) return;
+      if (result) handleTranscript(result);
+      if (positionRef.current < wordsRef.current.length) {
+        setStatus(result ? 'try_again' : 'idle');
+        if (!result) setLocalError('لم يُرسل ميكروفون النظام أي كلمات. أعد المحاولة.');
+      }
+    } catch (error) {
+      if (ticket === attempt.current) {
+        setStatus('error');
+        setLocalError((error as Error).message);
+      }
+    } finally {
+      if (ticket === attempt.current) {
+        activeRef.current = false;
+        inDialog.current = false;
+      }
+    }
+  }, [speech.stop, resetState, handleTranscript]);
+
   useEffect(() => {
-    if (!enabled && activeRef.current) void stop();
-  }, [enabled, stop]);
+    if (!enabled) {
+      ++attempt.current;
+      activeRef.current = false;
+      inDialog.current = false;
+      void speech.stop();
+    }
+  }, [enabled, speech.stop]);
 
   useEffect(() => () => {
+    ++attempt.current;
     activeRef.current = false;
     clearMismatchTimer();
     void speech.stop();
@@ -329,7 +369,12 @@ export function useRecitationAnswer({
     supported: speech.isSupported,
     status,
     lastHeard,
-    error: speech.error || localError,
+    error: localError || (status === 'error' ? speech.error : null),
+    native: speech.providerType === 'native',
+    detected: speech.detected,
+    permissionDenied: speech.permissionState === 'denied',
+    openSettings: () => { void openNativeAppSettings().catch(() => setLocalError('افتح إعدادات التطبيق واسمح باستخدام الميكروفون.')); },
+    dictate,
     start,
     stop,
     reset,
