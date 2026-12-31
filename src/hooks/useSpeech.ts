@@ -47,7 +47,11 @@ export function useSpeech(): UseSpeechReturn {
   }, []);
 
   const start = useCallback(async (lang = 'ar-SA', options: RecognitionOptions = {}) => {
-    const provider = providerRef.current || (await getSpeechProvider());
+    // Retry provider detection on every tap when the Android bridge was not
+    // ready during the first render; a cached "none" must not disable recitation.
+    const provider = !providerRef.current || providerRef.current.id === 'none'
+      ? await getSpeechProvider()
+      : providerRef.current;
     providerRef.current = provider;
     setProviderType(provider.id);
     if (provider.id === 'none') {

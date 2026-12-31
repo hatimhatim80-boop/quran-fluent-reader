@@ -462,7 +462,9 @@ export async function getSpeechProvider(): Promise<QuranSpeechRecognitionProvide
   if (await noor.isAvailable()) return (cachedProvider = noor);
   const web = new WebSpeechProvider();
   if (await web.isAvailable()) return (cachedProvider = web);
-  return (cachedProvider = new NoProvider());
+  // Do not cache absence: the Capacitor bridge can become available after
+  // the first React render, so a later microphone tap should probe again.
+  return new NoProvider();
 }
 
 export const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
