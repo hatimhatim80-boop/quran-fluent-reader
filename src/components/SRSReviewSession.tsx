@@ -990,7 +990,7 @@ export function SRSReviewSession({
           {!answerRevealed ? (
 
             <div className="space-y-2">
-              {recitationAllowed && enableRevealModes && getCardRecitationWords && recitationWords.length > 0 && recitation.supported && (
+              {recitationAllowed && enableRevealModes && getCardRecitationWords && recitationWords.length > 0 && (
                 <div className="space-y-1.5">
                   <Button
                     onClick={() => { void (recitation.isListening ? recitation.stop() : recitation.start()); }}
@@ -1011,9 +1011,11 @@ export function SRSReviewSession({
                       سمع التطبيق: {recitation.lastHeard}
                     </p>
                   )}
-                  {recitation.error && (
+                  {recitation.error ? (
                     <p className="text-[10px] text-center text-destructive font-arabic">{recitation.error}</p>
-                  )}
+                  ) : !recitation.supported ? (
+                    <p className="text-[10px] text-center text-muted-foreground font-arabic">اضغط «التسميع كإجابة» لمحاولة تشغيل التعرف الصوتي.</p>
+                  ) : null}
                 </div>
               )}
               {showManualAnswer && <div className="flex gap-2">

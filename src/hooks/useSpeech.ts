@@ -41,6 +41,7 @@ export function useSpeech(): UseSpeechReturn {
       providerRef.current = provider;
       setProviderType(provider.id);
       setPermissionState(await provider.checkPermission());
+      if (provider.id === 'none') setError('خدمة التعرف الصوتي غير متاحة. تحقق من تثبيت خدمة تحويل الكلام إلى نص في أندرويد ثم أعد المحاولة.');
     })();
     return () => { cancelled = true; void providerRef.current?.dispose(); };
   }, []);
@@ -48,7 +49,11 @@ export function useSpeech(): UseSpeechReturn {
   const start = useCallback(async (lang = 'ar-SA', options: RecognitionOptions = {}) => {
     const provider = providerRef.current || (await getSpeechProvider());
     providerRef.current = provider;
-    if (provider.id === 'none') return false;
+    setProviderType(provider.id);
+    if (provider.id === 'none') {
+      setError('خدمة التعرف الصوتي غير متاحة على هذا الجهاز. تحقق من تثبيت خدمة تحويل الكلام إلى نص في أندرويد.');
+      return false;
+    }
 
     let permission = await provider.checkPermission();
     if (permission !== 'granted') permission = await provider.requestPermission();
