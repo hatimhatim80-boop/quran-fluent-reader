@@ -463,7 +463,11 @@ export function SRSReviewSession({
     onComplete: handleRecitationComplete,
   });
   const recitationAllowed = answerMethod === 'both' || answerMethod === 'recitation';
-  const showManualAnswer = answerMethod !== 'recitation' || !recitation.supported || Boolean(recitation.error);
+  // The recitation control is offered whenever the card has expected words;
+  // engine support is decided (and explained) when the reciter taps it.
+  const recitationOffered = recitationAllowed && enableRevealModes && !!getCardRecitationWords;
+  const showManualAnswer = answerMethod !== 'recitation' || recitationWords.length === 0 || !recitation.supported ||
+    recitation.status === 'unsupported' || Boolean(recitation.error);
 
   useEffect(() => {
     if (answerRevealed) void recitation.stop();
@@ -763,10 +767,18 @@ export function SRSReviewSession({
         )}
 
         <Progress value={progress} className="h-1 rounded-none shrink-0" />
+        {/* Session title — always visible, focus mode included */}
+        {sessionName && !(portalName === 'التحفيظ' && sessionId) && (
+          <div className="min-h-8 shrink-0 px-3 flex items-center border-b border-border/70 bg-card/50 font-arabic text-xs">
+            <span data-testid="review-session-title" className="min-w-0 truncate font-bold text-primary" title={sessionName}>{sessionName}</span>
+          </div>
+        )}
         {portalName === 'التحفيظ' && sessionId && (
           <div className="min-h-8 shrink-0 px-3 flex items-center justify-between gap-2 border-b border-border/70 bg-card/50 font-arabic text-[11px]">
-            <span className="text-muted-foreground">وقت جلسة الحفظ</span>
-            <div className="flex items-center gap-2">
+            {sessionName
+              ? <span data-testid="review-session-title" className="min-w-0 flex-1 truncate text-xs font-bold text-primary" title={sessionName}>{sessionName}</span>
+              : <span className="text-muted-foreground">وقت جلسة الحفظ</span>}
+            <div className="flex shrink-0 items-center gap-2">
               <span className="flex items-center gap-1 text-primary font-mono tabular-nums" aria-live="off">
                 <Clock className="h-3.5 w-3.5" />
                 {formatReviewElapsedTime(elapsedMs)}
@@ -990,7 +1002,12 @@ export function SRSReviewSession({
           {!answerRevealed ? (
 
             <div className="space-y-2">
-              {recitationAllowed && enableRevealModes && getCardRecitationWords && recitationWords.length > 0 && recitation.supported && (
+              {recitationOffered && recitationWords.length === 0 && (
+                <p className="text-[11px] text-center text-muted-foreground font-arabic" data-testid="recitation-unavailable">
+                  تعذّر تحديد الكلمات المخفية لهذه البطاقة، فالتسميع غير متاح لها — استخدم «إظهار الإجابة».
+                </p>
+              )}
+              {recitationOffered && recitationWords.length > 0 && (
                 <div className="space-y-1.5">
                   <Button
                     onClick={() => { void (recitation.isListening ? recitation.stop() : recitation.start()); }}
@@ -1003,6 +1020,7 @@ export function SRSReviewSession({
                   </Button>
                   <div className="flex items-center justify-center gap-2 text-[11px] font-arabic text-muted-foreground">
                     <span>{recitation.position}/{recitation.total} كلمات</span>
+                    {recitation.status === 'starting' && <span>جارٍ تشغيل الميكروفون…</span>}
                     {recitation.status === 'try_again' && <span className="text-destructive">أعد النطق بوضوح</span>}
                     {recitation.status === 'correct' && <span className="text-primary">✓ تطابق</span>}
                   </div>
@@ -1012,7 +1030,7 @@ export function SRSReviewSession({
                     </p>
                   )}
                   {recitation.error && (
-                    <p className="text-[10px] text-center text-destructive font-arabic">{recitation.error}</p>
+                    <p role="alert" data-testid="recitation-error" className="rounded-md bg-destructive/10 px-2 py-1.5 text-xs leading-5 text-center text-destructive font-arabic">{recitation.error}</p>
                   )}
                 </div>
               )}

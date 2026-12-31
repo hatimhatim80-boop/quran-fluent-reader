@@ -58,6 +58,11 @@ function explainStatus(status: number, url: string): string {
   return `${status} فشل تحميل: ${url}`;
 }
 
+/** Version stamp of the web bundle packaged in this build ("0" in dev). */
+export function getBuiltinBundleVersion(): string {
+  return BUILTIN_VERSION;
+}
+
 export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform();
 }

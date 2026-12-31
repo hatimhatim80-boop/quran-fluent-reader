@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getSpeechProvider, type QuranSpeechRecognitionProvider, type RecognitionOptions } from '@/services/speechRecognition';
+import { describeSpeechUnavailable, getSpeechProvider, type QuranSpeechRecognitionProvider, type RecognitionOptions } from '@/services/speechRecognition';
 
 export type SpeechProviderType = 'native' | 'web' | 'none';
 export type PermissionState = 'prompt' | 'granted' | 'denied' | 'unknown';
@@ -48,7 +48,12 @@ export function useSpeech(): UseSpeechReturn {
   const start = useCallback(async (lang = 'ar-SA', options: RecognitionOptions = {}) => {
     const provider = providerRef.current || (await getSpeechProvider());
     providerRef.current = provider;
-    if (provider.id === 'none') return false;
+    setProviderType(provider.id);
+    // Never fail silently: say why the engine cannot listen.
+    if (provider.id === 'none' || !(await provider.isAvailable())) {
+      setError(describeSpeechUnavailable(provider));
+      return false;
+    }
 
     let permission = await provider.checkPermission();
     if (permission !== 'granted') permission = await provider.requestPermission();
@@ -68,7 +73,7 @@ export function useSpeech(): UseSpeechReturn {
       onError: message => setError(message),
     }, options);
     setIsListening(started);
-    if (!started) setError('تعذّر تشغيل التعرف الصوتي. تحقق من الميكروفون ثم أعد المحاولة.');
+    if (!started) setError(previous => previous || 'تعذّر تشغيل التعرف الصوتي. تحقق من الميكروفون ثم أعد المحاولة.');
     return started;
   }, []);
 

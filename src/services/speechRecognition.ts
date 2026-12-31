@@ -34,6 +34,8 @@ export interface QuranSpeechRecognitionProvider {
   readonly id: 'native' | 'web' | 'none';
   readonly name: string;
   readonly networkRequirement: NetworkRequirement;
+  /** Arabic explanation (with a diagnostic cause) set when isAvailable() is false. */
+  readonly unavailableReason?: string;
   isAvailable(): Promise<boolean>;
   checkPermission(): Promise<PermissionResult>;
   requestPermission(): Promise<PermissionResult>;
@@ -143,13 +145,35 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
   private partialTimer: ReturnType<typeof setTimeout> | null = null;
   private guardTimer: ReturnType<typeof setTimeout> | null = null;
 
+  unavailableReason = '';
+
+  /**
+   * Asks the native engine directly. The Capacitor header check is only used
+   * to explain a failure, never to skip the call: the tap must always reach
+   * the plugin when it exists.
+   */
   async isAvailable() {
-    if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('NoorSpeech')) return false;
+    const platform = Capacitor.getPlatform();
+    if (!Capacitor.isNativePlatform()) {
+      this.unavailableReason = `محرك التسميع الأصلي يعمل داخل تطبيق أندرويد فقط. [التشخيص: المنصة ${platform}]`;
+      return false;
+    }
+    const registered = Capacitor.isPluginAvailable('NoorSpeech');
     try {
       const result = await (await getNoorPlugin()).available();
       console.log('[speech/noor] available():', JSON.stringify(result));
-      return result.available === true;
-    } catch (error) { console.error('[speech/noor] availability failed', error); return false; }
+      if (result.available === true) { this.unavailableReason = ''; return true; }
+      this.unavailableReason = 'خدمة التعرف الصوتي في أندرويد غير متاحة على هذا الهاتف — ثبّت أو فعّل تطبيق Google (أو «خدمات الكلام من Google») ثم أعد المحاولة. '
+        + `[التشخيص: NoorSpeech مسجّل، available=false، SDK ${result.sdk ?? '؟'}]`;
+      return false;
+    } catch (error) {
+      console.error('[speech/noor] availability failed', error);
+      const detail = String((error as { message?: unknown })?.message ?? error).slice(0, 160);
+      this.unavailableReason = registered
+        ? `تعذّر الاتصال بمحرك التسميع الأصلي — أغلق التطبيق وافتحه ثم أعد المحاولة. [التشخيص: NoorSpeech مسجّل، ${detail}]`
+        : `محرك التسميع الأصلي غير مسجّل داخل هذه النسخة من التطبيق — ثبّت أحدث ملف APK. [التشخيص: NoorSpeech غير مسجّل، المنصة ${platform}، ${detail}]`;
+      return false;
+    }
   }
   private normalize(value: string): PermissionResult {
     return value === 'granted' ? 'granted' : value === 'denied' ? 'denied' : 'prompt';
@@ -455,14 +479,27 @@ class NoProvider implements QuranSpeechRecognitionProvider {
   async dispose() {}
 }
 
+const browserUnsupportedMessage = 'التسميع الصوتي غير مدعوم في هذا المتصفح — افتح تطبيق أندرويد أو متصفح Chrome. [التشخيص: لا يوجد SpeechRecognition في المتصفح]';
+
 let cachedProvider: QuranSpeechRecognitionProvider | null = null;
+/**
+ * Inside the Android app the native engine is always the provider: whether it
+ * can listen is decided (and explained) when the reciter taps, not by an
+ * earlier probe that may not have finished. A missing engine is never cached,
+ * so the next tap asks again.
+ */
 export async function getSpeechProvider(): Promise<QuranSpeechRecognitionProvider> {
   if (cachedProvider) return cachedProvider;
-  const noor = new NoorNativeProvider();
-  if (await noor.isAvailable()) return (cachedProvider = noor);
+  if (Capacitor.isNativePlatform()) return (cachedProvider = new NoorNativeProvider());
   const web = new WebSpeechProvider();
   if (await web.isAvailable()) return (cachedProvider = web);
-  return (cachedProvider = new NoProvider());
+  return new NoProvider();
+}
+
+/** Why recitation cannot start right now, in words the reciter can act on. */
+export function describeSpeechUnavailable(provider: QuranSpeechRecognitionProvider): string {
+  if (provider.id === 'none') return browserUnsupportedMessage;
+  return provider.unavailableReason || unavailableMessage;
 }
 
 export const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;

@@ -365,6 +365,9 @@ export default function Sessions() {
     }
     const gId = newGroupId && newGroupId !== 'none' ? newGroupId : undefined;
     const id = store.createSession(name, newType, start, end, gId);
+    // The review setup may replace a name the user never typed with one that
+    // describes the chosen surah/juz/hizb.
+    if (newType === 'tahfeez-review' && !newName.trim()) store.updateSession(id, { quizSettings: { autoNamed: true } });
     setShowCreate(false);
     setNewName('');
     setNewStartPage('1');

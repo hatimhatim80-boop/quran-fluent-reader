@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { RotateCcw, Play, Clock, Trash2, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { selectReviewCards, orderReviewCards, requestedReviewCount } from '@/utils/reviewSessionPlanning';
+import { getBuiltinBundleVersion } from '@/services/otaUpdateService';
 
 interface ReviewSessionSetupProps {
   portal: 'ghareeb' | 'tahfeez';
@@ -148,6 +149,26 @@ export function ReviewSessionSetup({
     const candidate = useReviewSessionStore.getState().getSession(reviewId);
     return candidate?.portal === portal && (!candidate.settings?.generalSessionId || candidate.settings.generalSessionId === hostGeneralSession?.id) ? candidate : undefined;
   }, [hostGeneralSession, portal, reviewSessions]);
+  // A shell created from the sessions page with a name nobody typed may take
+  // the scope-based title; a typed or already-used name is never replaced.
+  const hostAutoNamed = !linkedReviewSession && hostGeneralSession?.quizSettings?.autoNamed === true;
+
+  // Live preview of the title this scope will be saved under.
+  const [suggestedName, setSuggestedName] = useState('');
+  React.useEffect(() => {
+    let cancelled = false;
+    setSuggestedName('');
+    if (!getDefaultSessionName || linkedReviewSession) return;
+    Promise.resolve()
+      .then(() => getDefaultSessionName(scope))
+      .then(value => { if (!cancelled) setSuggestedName(value?.trim() || ''); })
+      .catch(() => { /* a title is optional; the dated fallback stays */ });
+    return () => { cancelled = true; };
+  }, [scope, getDefaultSessionName, linkedReviewSession]);
+  const fallbackName = `${portal === 'ghareeb' ? 'غريب' : 'تحفيظ'} — ${new Date().toLocaleDateString('ar-SA')}`;
+  const previewName = sessionName.trim() || suggestedName || linkedReviewSession?.name ||
+    (hostAutoNamed ? hostGeneralSession?.name : '') || fallbackName;
+
   const recentSessions = useMemo(() => reviewSessions.filter(s => s.portal === portal).sort((a, b) => b.updatedAt - a.updatedAt), [portal, reviewSessions]);
   const activeSession = linkedReviewSession ?? recentSessions.find(s => !s.completed);
 
@@ -155,7 +176,7 @@ export function ReviewSessionSetup({
   React.useEffect(() => {
     if (!ready || !hostGeneralSession || restoredId.current === hostGeneralSession.id) return;
     restoredId.current = hostGeneralSession.id;
-    setSessionName(linkedReviewSession?.name ?? hostGeneralSession.name);
+    setSessionName(linkedReviewSession?.name ?? (hostGeneralSession.quizSettings?.autoNamed === true ? '' : hostGeneralSession.name));
     const saved = linkedReviewSession?.settings;
     if (!saved) {
       const from = hostGeneralSession.startPage ?? currentPage;
@@ -219,15 +240,16 @@ export function ReviewSessionSetup({
       if (effectiveMaxCount <= 0) { setStartError('أدخل عدداً صحيحاً أكبر من صفر.'); return; }
 
     const selected = pool.slice(0, effectiveMaxCount);
-    let generatedName = '';
-    if (!sessionName.trim() && !linkedReviewSession && getDefaultSessionName) {
+    let generatedName = suggestedName;
+    if (!generatedName && !sessionName.trim() && !linkedReviewSession && getDefaultSessionName) {
       try {
         generatedName = (await getDefaultSessionName(scope))?.trim() || '';
       } catch {
         // A title is helpful but must never block creation of the review session.
       }
     }
-    const name = sessionName.trim() || generatedName || linkedReviewSession?.name || `${portal === 'ghareeb' ? 'غريب' : 'تحفيظ'} — ${new Date().toLocaleDateString('ar-SA')}`;
+    const name = sessionName.trim() || generatedName || linkedReviewSession?.name ||
+      (hostAutoNamed ? hostGeneralSession?.name : '') || fallbackName;
 
     if(selectionOnly){onStartSession(selected,'',name);return;}
     const firstPage = selected[0]?.page ?? currentPage;
@@ -326,6 +348,9 @@ export function ReviewSessionSetup({
     });
     if (generalSessionId) {
       sessionsStore.updateSession(generalSessionId, {
+        // Keep the sessions list in step with the title chosen here; only a
+        // never-typed name or an explicit edit changes it.
+        ...(hostGeneralSession && (hostAutoNamed || sessionName.trim()) ? { name } : {}),
         currentPage: firstPage,
         startPage,
         endPage: lastPage,
@@ -344,7 +369,7 @@ export function ReviewSessionSetup({
       startingRef.current = false;
       setStarting(false);
     }
-  }, [selectionOnly, canStart, filterConfig, shouldGenerate, missingCount, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession, getDefaultSessionName]);
+  }, [selectionOnly, canStart, filterConfig, shouldGenerate, missingCount, sessionName, portal, sessionType, scope, order, archiveFilter, sessionSize, createSession, onStartSession, onAutoGenerateCards, scopePages, typeFilters, getRequestedCount, currentPage, sessionsStore, linkedReviewSession, hostGeneralSession, getDefaultSessionName, suggestedName, hostAutoNamed, fallbackName]);
 
 
   const handleResume = useCallback((session: ReviewSessionMeta) => {
@@ -461,6 +486,20 @@ export function ReviewSessionSetup({
           {scopePages && ['surah', 'hizb', 'juz'].includes(scope.type) && <p className="text-xs text-muted-foreground mt-2">نطاق الصفحات: {scopePages[0]}–{scopePages[scopePages.length - 1]}، مع احتساب الصفحات المشتركة عند حدود النطاق.</p>}
       </div>
 
+      {/* Title preview — what this session will be saved as */}
+      {!selectionOnly && (
+        <div className="bg-primary/5 border border-primary/30 rounded-lg p-3 space-y-1" data-testid="session-title-preview">
+          <span className="text-[11px] text-muted-foreground">{linkedReviewSession ? 'عنوان الجلسة' : 'ستُحفظ الجلسة بعنوان'}</span>
+          <p className="text-base font-bold text-primary leading-8 break-words" data-testid="session-title-preview-name">{previewName}</p>
+          {!sessionName.trim() && suggestedName && <p className="text-[10px] text-muted-foreground">عنوان مقترح من النطاق المختار — يمكنك تغييره من حقل «اسم الجلسة» أدناه.</p>}
+          {sessionName.trim() && suggestedName && sessionName.trim() !== suggestedName && (
+            <Button variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal text-xs font-arabic" onClick={() => setSessionName(suggestedName)}>
+              استخدام العنوان المقترح: {suggestedName}
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Archive filter */}
       {sessionType !== 'archived-only' && sessionType !== 'flagged' && (
         <div className="bg-card border border-border rounded-lg p-3">
@@ -504,7 +543,7 @@ export function ReviewSessionSetup({
           <Input
             value={sessionName}
             onChange={(e) => setSessionName(e.target.value)}
-            placeholder="جلسة مراجعة..."
+            placeholder={suggestedName || 'جلسة مراجعة...'}
             className="h-9 text-sm font-arabic"
           />
         </div>
@@ -571,6 +610,10 @@ export function ReviewSessionSetup({
             : `بدء المراجعة (${formatArabicNumber(maxCount)})`}
         </Button>
       </div>
+
+      {getBuiltinBundleVersion() !== '0' && (
+        <p className="text-center text-[10px] text-muted-foreground" data-testid="bundle-version">نسخة الواجهة: {getBuiltinBundleVersion()}</p>
+      )}
 
       {/* Recent sessions */}
       {recentSessions.length > 0 && (

@@ -5,7 +5,17 @@ import { componentTagger } from "lovable-tagger";
 import { VitePWA } from "vite-plugin-pwa";
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+// Version stamp of the web bundle inside an APK. Same format as the OTA
+// manifest (UTC YYYY.MM.DD.HHMM) so an older OTA bundle can never replace a
+// newer built-in one. CI may still set VITE_OTA_BUNDLE_VERSION explicitly.
+const pad = (value: number) => String(value).padStart(2, "0");
+const now = new Date();
+const buildStamp = `${now.getUTCFullYear()}.${pad(now.getUTCMonth() + 1)}.${pad(now.getUTCDate())}.${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}`;
+
+export default defineConfig(({ mode, command }) => ({
+  define: command === "build"
+    ? { "import.meta.env.VITE_OTA_BUNDLE_VERSION": JSON.stringify(process.env.VITE_OTA_BUNDLE_VERSION || buildStamp) }
+    : {},
   server: {
     host: "::",
     port: 8080,
