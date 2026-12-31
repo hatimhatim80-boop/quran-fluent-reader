@@ -341,6 +341,7 @@ function TahfeezReviewCardContent({ state, pageMap }: {
           <section key={part.page} data-review-page={part.page} data-visible-words={visible.size}>
             <TahfeezQuizView
               reviewPage
+              unconfirmedKey={state.unconfirmed == null ? undefined : part.keys[state.unconfirmed - part.offset]}
               page={page}
               quizSource="auto"
               storedItems={[]}

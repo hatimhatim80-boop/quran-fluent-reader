@@ -192,6 +192,25 @@ describe('Android microphone bridge with simulated Android callbacks', () => {
     expect(complete).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps listening after a clipped 7:23 opening and accepts a correction alone', async () => {
+    await render('قَالَا رَبَّنَا ظَلَمۡنَآ أَنفُسَنَا وَإِن لَّمۡ تَغۡفِرۡ لَنَا وَتَرۡحَمۡنَا لَنَكُونَنَّ مِنَ ٱلۡخَٰسِرِينَ');
+    await act(async () => { expect(await answer.start()).toBe(true); });
+    await act(async () => {
+      mock.events.get('segmentResults')!({text:'قال ربنا'});
+      mock.events.get('listeningState')?.({state:'restarting'});
+      mock.events.get('segmentResults')!({text:'ظلمنا أنفسنا وإن لم تغفر لنا وترحمنا لنكونن من الخاسرين'});
+    });
+    expect(answer.position).toBe(12);
+    expect(answer.completed).toBe(false);
+    expect(answer.unconfirmed).toBe(0);
+    expect(answer.isListening).toBe(true);
+    expect(complete).not.toHaveBeenCalled();
+    await act(async () => { mock.events.get('segmentResults')!({text:'قالا'}); });
+    expect(answer.completed).toBe(true);
+    expect(answer.unconfirmed).toBeNull();
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it('ignores a delayed result after the expected words change', async () => {
     let finish!: (value: {text: string}) => void;
     mock.plugin.dictate.mockImplementation(() => new Promise(resolve => {finish = resolve;}));

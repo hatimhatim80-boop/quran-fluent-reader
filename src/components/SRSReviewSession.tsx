@@ -29,6 +29,7 @@ export interface CardRevealState {
   prompt?: HifzPrompt;
   /** Number of words already uncovered (word-by-word modes). */
   revealedWords: number;
+  unconfirmed?: number | null;
   /** True when the whole ayah should be shown. */
   full: boolean;
 }
@@ -459,6 +460,11 @@ export function SRSReviewSession({
     enabled: enableRevealModes && recitationAllowed && !answerRevealed,
   });
   const spoken = useSpokenReveal(promptKey, recitationAllowed ? recitation.position : 0);
+  const pendingWord = !answerRevealed && recitationAllowed && recitation.unconfirmed != null &&
+    recitation.unconfirmed < spoken ? recitation.unconfirmed : null;
+  const needsRepeat = pendingWord !== null && spoken === recitation.total;
+  const pendingLabel = pendingWord === null ? '' : recitationWords[pendingWord];
+  const verifiedCount = spoken - (pendingWord === null ? 0 : 1);
   const finishing = recitation.completed && recitationAllowed && !answerRevealed;
   const micBusy = recitation.isListening || recitation.status === 'starting' || finishing;
   // No rating, full-answer state or automatic reveal until the final matched
@@ -870,6 +876,7 @@ export function SRSReviewSession({
             mode: activeRevealMode,
             prompt,
             revealedWords: answerRevealed ? revealedWords : spoken,
+            unconfirmed: pendingWord,
             full: answerRevealed && fullyRevealed,
           })}
 
@@ -879,8 +886,10 @@ export function SRSReviewSession({
           <div className="shrink-0 flex gap-2 items-center justify-center px-2 py-2 text-xs font-arabic text-muted-foreground"
             data-testid="listening-hint" style={{paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))'}}>
             <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
-            <span className="text-primary font-bold" role="status">{recitation.status === 'try_again' ? 'أعد الكلمة التالية' : 'أستمع'}</span>
-            <bdi dir="ltr" data-testid="recognized-count">{spoken}/{recitation.total}</bdi>
+            <span className="text-primary font-bold" role="status">{needsRepeat ? <>أعد «{pendingLabel}» وحدها</> :
+              pendingWord !== null ? <>تابع، وراجع «{pendingLabel}»</> :
+              recitation.status === 'try_again' ? 'أعد الكلمة التالية' : 'أستمع'}</span>
+            <bdi dir="ltr" data-testid="recognized-count">{verifiedCount}/{recitation.total}</bdi>
             <span>المس لإظهار الأزرار</span>
           </div>
         ) : <>
@@ -1083,11 +1092,11 @@ export function SRSReviewSession({
                     {finishing ? 'اكتمل التسميع' : recitation.isListening ? 'إيقاف التسميع' : spoken > 0 ? 'متابعة التسميع' : 'التسميع كلمة بكلمة'}
                   </Button>
                   <div className="flex items-center justify-center gap-2 text-[11px] font-arabic text-muted-foreground">
-                    <span data-testid="recognized-count"><bdi dir="ltr">{spoken}/{recitation.total}</bdi> كلمات</span>
+                    <span data-testid="recognized-count"><bdi dir="ltr">{verifiedCount}/{recitation.total}</bdi> كلمات</span>
                     {spoken > 0 && !micBusy && <button className="text-primary underline px-1 py-1" type="button" onClick={() => void recitation.reset()}>من البداية</button>}
                     {recitation.isListening && <span role="status" className="font-bold text-primary">{recitation.detected ? 'تم التقاط الكلام' : 'أستمع الآن…'}</span>}
                     {recitation.status === 'starting' && <span>جارٍ تشغيل الميكروفون…</span>}
-                    {recitation.status === 'try_again' && <span className="text-destructive">أعد الكلمة التالية</span>}
+                    {pendingWord === null && recitation.status === 'try_again' && <span className="text-destructive">أعد الكلمة التالية</span>}
                     {recitation.status === 'correct' && <span className="text-primary">✓ تطابق</span>}
                   </div>
                   {recitation.native && !micBusy && <div className="flex items-center justify-center flex-wrap gap-1">
@@ -1097,6 +1106,16 @@ export function SRSReviewSession({
                     </Button>
                     {recitation.permissionDenied && <Button variant="link" size="sm" onClick={recitation.openSettings}>فتح إعدادات الإذن</Button>}
                   </div>}
+                  {pendingWord !== null && (
+                    <div className="text-center font-arabic text-sm space-y-1" data-testid="opening-check">
+                      <p>لم يتأكّد سماع «{pendingLabel}». {needsRepeat ? 'أعدها وحدها، وستبقى بقية قراءتك محفوظة.' : 'تابع القراءة ثم أعدها وحدها.'}</p>
+                      {needsRepeat && (
+                        <Button type="button" size="sm" variant="outline" onClick={handleRevealAnswer}>
+                          راجعتُ نطق «{pendingLabel}» بنفسي
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {recitation.lastHeard && (
                     <details className="text-xs text-center text-muted-foreground" dir="rtl">
                       <summary className="cursor-pointer">ما سمعه التطبيق</summary>

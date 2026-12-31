@@ -69,6 +69,7 @@ interface TahfeezQuizViewProps {
   /** Stable ayah IDs already revealed — triggers ayah-revealed highlight */
   revealedAyahIds?: string[];
   reviewPage?: boolean;
+  unconfirmedKey?: string;
 }
 
 function isSurahHeader(line: string): boolean {
@@ -116,6 +117,7 @@ export function TahfeezQuizView({
   forceAyahIndices,
   revealedAyahIds,
   reviewPage = false,
+  unconfirmedKey,
 }: TahfeezQuizViewProps) {
   const { dotScale } = useTahfeezStore();
   const waqfDisplayMode = useTahfeezStore(s => s.waqfDisplayMode);
@@ -692,6 +694,7 @@ export function TahfeezQuizView({
         // text participates in layout even while masked, so revealing it
         // cannot shift adjacent words, change line wrapping or overlap a blank.
         if (reviewPage && isBlanked && !isActive) {
+          const checkWord = !shouldHide && key === unconfirmedKey;
           const palette = shouldShowAsRevealedAyah
             ? REVEALED_AYAH_COLORS[revealedAyahColor] || REVEALED_AYAH_COLORS.green
             : REVEALED_WORD_COLORS[revealedColor] || REVEALED_WORD_COLORS.green;
@@ -702,6 +705,7 @@ export function TahfeezQuizView({
               key={key}
               dir="rtl"
               data-review-token={key}
+              data-unconfirmed={checkWord || undefined}
               data-blanked={shouldHide || undefined}
               data-revealed-word={shouldShowAsRevealed || undefined}
               data-revealed-ayah={shouldShowAsRevealedAyah || undefined}
@@ -709,9 +713,9 @@ export function TahfeezQuizView({
                 display: 'inline-block', position: 'relative', unicodeBidi: 'isolate',
                 whiteSpace: 'nowrap', verticalAlign: 'baseline', fontWeight: bundledReviewFont ? 400 : 600,
                 paddingInline: '0.1em', marginInline: '0.06em', borderRadius: '0.18em',
-                color: shouldHide ? 'inherit' : palette.color,
-                backgroundColor: !shouldHide && decoration === 'background' ? palette.bg : undefined,
-                boxShadow: !shouldHide && decoration === 'border' ? 'inset 0 -2px 0 currentColor' : undefined,
+                color: shouldHide ? 'inherit' : checkWord ? 'hsl(268 55% 36%)' : palette.color,
+                backgroundColor: checkWord ? 'hsl(268 86% 93%)' : !shouldHide && decoration === 'background' ? palette.bg : undefined,
+                boxShadow: checkWord || (!shouldHide && decoration === 'border') ? 'inset 0 -2px 0 currentColor' : undefined,
               }}
             >
               <span data-review-text="" aria-hidden={shouldHide || undefined}
@@ -893,7 +897,7 @@ export function TahfeezQuizView({
             fontSize: 'max(1.25rem, var(--quran-font-size, 1.25rem))',
           } : undefined}
         >{elements}</div>;
-  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg, reviewContextKeys, reviewContextClass, reviewPage, bundledReviewFont, dotScale, waqfDisplayMode]);
+  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg, reviewContextKeys, reviewContextClass, reviewPage, unconfirmedKey, bundledReviewFont, dotScale, waqfDisplayMode]);
 
 
   // Auto-scroll active blank into view — minimal scroll, only when needed

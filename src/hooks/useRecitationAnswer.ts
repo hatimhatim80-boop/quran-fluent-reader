@@ -25,6 +25,7 @@ export interface UseRecitationAnswerReturn {
   position: number;
   total: number;
   completed: boolean;
+  unconfirmed: number | null;
   isListening: boolean;
   native: boolean;
   detected: boolean;
@@ -55,6 +56,7 @@ export function useRecitationAnswer({
   onCompleteRef.current = onComplete;
 
   const [position, setPosition] = useState(0);
+  const [unconfirmed, setUnconfirmed] = useState<number | null>(null);
   const [status, setStatus] = useState<RecitationStatus>('idle');
   const [lastHeard, setLastHeard] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -72,6 +74,7 @@ export function useRecitationAnswer({
     clearMismatchTimer();
     stream.current = new ReviewStream(wordsRef.current, runsRef.current);
     setPosition(0);
+    setUnconfirmed(null);
     setStatus('idle');
     setLastHeard('');
     setLocalError(null);
@@ -83,21 +86,23 @@ export function useRecitationAnswer({
     if (!activeRef.current || !enabledRef.current) return;
     const engine = stream.current;
     const before = engine.position;
+    const pending = engine.unconfirmed;
     const previousText = engine.lastHeard;
     const next = engine.accept(frame);
     if (!frame.alternatives.length) return;
     setLastHeard(engine.lastHeard);
-    if (next > before) {
+    setUnconfirmed(engine.unconfirmed);
+    if (next > before || pending !== engine.unconfirmed) {
       clearMismatchTimer();
       setPosition(next);
       setLocalError(null);
-      if (next === wordsRef.current.length) {
+      if (next === wordsRef.current.length && engine.unconfirmed === null) {
         activeRef.current = false;
         setStatus('completed');
         if (!inDialog.current) void speech.stop();
         onCompleteRef.current?.();
       } else {
-        setStatus('correct');
+        setStatus(engine.unconfirmed === null ? 'correct' : 'try_again');
       }
     } else if (previousText !== engine.lastHeard) {
       setStatus('listening');
@@ -132,7 +137,7 @@ export function useRecitationAnswer({
     clearMismatchTimer();
     await speech.stop();
     if (ticket !== attempt.current || !enabledRef.current) return false;
-    if (stream.current.position >= wordsRef.current.length) resetState();
+    if (stream.current.position >= wordsRef.current.length && stream.current.unconfirmed === null) resetState();
     stream.current.beginTurn();
     setLastHeard('');
     setLocalError(null);
@@ -163,7 +168,7 @@ export function useRecitationAnswer({
     if (last && !stream.current.lastHeard) receive({alternatives:[last], isFinal:true});
     clearMismatchTimer();
     activeRef.current = false;
-    if (stream.current.position < wordsRef.current.length) {
+    if (stream.current.position < wordsRef.current.length || stream.current.unconfirmed !== null) {
       setStatus('try_again');
       if (!stream.current.lastHeard) setLocalError('لم يصل نص من الميكروفون. أعد المحاولة أو استخدم ميكروفون النظام.');
     }
@@ -194,7 +199,7 @@ export function useRecitationAnswer({
       const result = await dictateInAndroid();
       if (ticket !== attempt.current || !enabledRef.current) return;
       if (result) receive({ alternatives:[result], isFinal:true });
-      if (stream.current.position < wordsRef.current.length) {
+      if (stream.current.position < wordsRef.current.length || stream.current.unconfirmed !== null) {
         setStatus(result ? 'try_again' : 'idle');
         if (!result) setLocalError('لم يُرسل ميكروفون النظام أي كلمات. أعد المحاولة.');
       }
@@ -231,7 +236,8 @@ export function useRecitationAnswer({
   return {
     position,
     total,
-    completed: total > 0 && position >= total,
+    unconfirmed,
+    completed: total > 0 && position >= total && unconfirmed === null,
     isListening: speech.isListening && activeRef.current,
     supported: speech.isSupported,
     status,
