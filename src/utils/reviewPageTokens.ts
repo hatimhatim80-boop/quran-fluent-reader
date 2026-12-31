@@ -29,8 +29,13 @@ export function tokenizeReviewPage(text: string, page: number) {
       const clean = raw.replace(CLEAN, '').trim();
       if (!clean) continue;
       if (DIGITS.test(clean)) { finish(verseNumber(clean)); continue; }
+      // In the shipped layout the last word of 52:14 touches its verse
+      // number. Keep the visual key while separating the marker for speech.
+      const suffix = clean.match(/[٠-٩0-9۰-۹]+$/)?.[0];
+      const word = suffix ? raw.replace(suffix, '') : raw;
       const mark = raw.match(WAQF_TEST);
-      group.push({ text: raw, lineIdx: li, tokenIdx: ti, key: `${li}_${ti}`, hasWaqf: !!mark, waqfMark: mark?.[0] ?? '' });
+      group.push({ text: word, lineIdx: li, tokenIdx: ti, key: `${li}_${ti}`, hasWaqf: !!mark, waqfMark: mark?.[0] ?? '' });
+      if (suffix) finish(verseNumber(suffix));
     }
   }
   finish(null);

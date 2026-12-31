@@ -1,4 +1,5 @@
 import { loadTanzilPageIndex } from '@/utils/tanzilPageIndex';
+import boundaries from '@/data/reviewBoundaries.json';
 import { VERSE_COUNTS } from '@/utils/pageAssemblyModel';
 
 export interface AyahRef {
@@ -18,9 +19,12 @@ export async function getPageAyahRefs(pageNumber: number): Promise<AyahRef[]> {
   if (cached) return cached;
 
   const pageIndex = await loadTanzilPageIndex();
-  const start = pageIndex[pageNumber - 1];
+  // Match the exact layout in public/data/mushaf.txt, including split pages
+  // at the start of juz 7. reading the XML alone shifts 5:82 by one verse.
+  const overrides: Record<number, number[]> = boundaries.corrections;
+  const start = overrides[pageNumber] ?? pageIndex[pageNumber - 1];
   if (!start || (pageNumber < 604 && !pageIndex[pageNumber])) return [];
-  const next = pageNumber < pageIndex.length ? pageIndex[pageNumber] : null;
+  const next = pageNumber < pageIndex.length ? overrides[pageNumber + 1] ?? pageIndex[pageNumber] : null;
 
   const refs: AyahRef[] = [];
   let surah = start[0];

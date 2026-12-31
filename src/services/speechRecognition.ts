@@ -4,7 +4,7 @@
  * Android uses the in-app NoorSpeech plugin. Browser sessions use Web Speech.
  * Each mounted hook owns its callbacks, with one active recorder at a time.
  */
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export type MicState = 'idle' | 'requestingPermission' | 'listening' | 'processing' | 'completed' | 'permissionDenied' | 'unavailable' | 'error';
 export type RecognizerLifecycle = 'idle' | 'starting' | 'listening' | 'restarting' | 'stopping' | 'processing';
@@ -121,23 +121,22 @@ interface NoorSpeechPlugin {
 }
 
 let noorPlugin: NoorSpeechPlugin | null = null;
-async function getNoorPlugin(): Promise<NoorSpeechPlugin> {
-  if (!noorPlugin) {
-    const { registerPlugin } = await import('@capacitor/core');
-    noorPlugin = registerPlugin<NoorSpeechPlugin>('NoorSpeech');
-  }
-  return noorPlugin;
+// Capacitor exposes a Proxy for every method name, including "then".
+// Never await that proxy or return it from an async function: Promise
+// assimilation invokes NoorSpeech.then() and the tap never reaches Android.
+function getNoorPlugin(): NoorSpeechPlugin {
+  return noorPlugin ??= registerPlugin<NoorSpeechPlugin>('NoorSpeech');
 }
 
 export async function showSpeechSettings() {
-  await (await getNoorPlugin()).openSettings();
+  await getNoorPlugin().openSettings();
 }
 
 export async function dictateInAndroid(): Promise<string> {
   const owner = {};
   if (!acquire(owner)) throw new Error(androidErrorText['8']);
   try {
-    const { text } = await (await getNoorPlugin()).dictate();
+    const { text } = await getNoorPlugin().dictate();
     return text?.trim() || '';
   } catch (error) {
     const message = String((error as Error)?.message);
@@ -178,7 +177,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     }
     const registered = Capacitor.isPluginAvailable('NoorSpeech');
     try {
-      const result = await (await getNoorPlugin()).available();
+      const result = await getNoorPlugin().available();
       console.log('[speech/noor] available():', JSON.stringify(result));
       if (result.available === true) { this.unavailableReason = ''; return true; }
       this.unavailableReason = 'خدمة التعرف الصوتي في أندرويد غير متاحة على هذا الهاتف — ثبّت أو فعّل تطبيق Google (أو «خدمات الكلام من Google») ثم أعد المحاولة. '
@@ -197,11 +196,11 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     return value === 'granted' ? 'granted' : value === 'denied' ? 'denied' : 'prompt';
   }
   async checkPermission(): Promise<PermissionResult> {
-    try { return this.normalize((await (await getNoorPlugin()).checkMicPermission()).microphone); }
+    try { return this.normalize((await getNoorPlugin().checkMicPermission()).microphone); }
     catch (error) { console.error('[speech/noor] permission check failed', error); return 'prompt'; }
   }
   async requestPermission(): Promise<PermissionResult> {
-    try { return this.normalize((await (await getNoorPlugin()).requestMicPermission()).microphone); }
+    try { return this.normalize((await getNoorPlugin().requestMicPermission()).microphone); }
     catch (error) { console.error('[speech/noor] permission request failed', error); return 'denied'; }
   }
   async resolveLanguage(preferred: string): Promise<LanguageCheck> {
@@ -227,7 +226,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     this.finalDelivered = false;
     this.gotPartial = false;
     try {
-      const plugin = await getNoorPlugin();
+      const plugin = getNoorPlugin();
       if (this.finalDelivered || this.stopRequested) { await this.finish(); return false; }
       this.listeners = [
         await plugin.addListener('partialResults', data => {
@@ -296,7 +295,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
   }
   private async forceStopAndFinish() {
     this.stopRequested = true;
-    try { await (await getNoorPlugin()).forceStop(); } catch (error) { console.error('[speech/noor] forceStop failed', error); }
+    try { await getNoorPlugin().forceStop(); } catch (error) { console.error('[speech/noor] forceStop failed', error); }
     await this.finish();
   }
   /** The single termination path: runs at most once per attempt. */
@@ -306,7 +305,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     this.lifecycle = 'processing';
     this.clearTimers();
     try {
-      const last = await (await getNoorPlugin()).getLastPartialResult();
+      const last = await getNoorPlugin().getLastPartialResult();
       if (last?.text && !this.interim && !this.committed) this.interim = String(last.text);
     } catch { /* keep what we already have */ }
     const result = mergeTranscript(this.committed, this.interim).trim();
@@ -336,7 +335,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
     this.callbacks.onStateChange?.('processing');
     this.clearPartialTimer();
     this.guardTimer = setTimeout(() => { void this.forceStopAndFinish(); }, STOP_GUARD_MS);
-    try { await (await getNoorPlugin()).stop(); }
+    try { await getNoorPlugin().stop(); }
     catch { await this.forceStopAndFinish(); }
     await this.finished;
   }
@@ -551,7 +550,7 @@ export async function runSpeechDiagnostics(): Promise<SpeechDiagnostics> {
   };
   if (native && Capacitor.isPluginAvailable('NoorSpeech')) {
     try {
-      const plugin = await getNoorPlugin();
+      const plugin = getNoorPlugin();
       report.pluginAvailable = `NoorSpeech: ${JSON.stringify(await plugin.available())}`;
       report.languages = 'ar-SA عبر خدمة التعرف في النظام';
     } catch (error) { report.pluginAvailable = `فشل NoorSpeech: ${String(error)}`; }

@@ -1,4 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { getPageAyahRefs } from './pageAyahRefs';
+import { tokenizeReviewPage } from './reviewPageTokens';
+import { parseMushafText } from './quranParser';
+
+vi.mock('@/services/dataSource', () => ({
+  getData: async () => readFileSync('public/data/tanzil-metadata.xml', 'utf8'),
+}));
 import { automaticReviewName, reviewBounds, reviewTitle, savedScope } from './reviewSessionNaming';
 import { normalizeArabic } from './quranParser';
 
@@ -25,13 +33,27 @@ describe('memorization review selection', () => {
     expect([sixth.start, sixth.end]).toEqual([102, 121]);
     expect(sixth.contains(1, 0)).toBe(false);
     expect(sixth.contains(102, 0)).toBe(true);
-    expect(sixth.contains(121, 4)).toBe(true);
-    expect(sixth.contains(121, 5)).toBe(false);
-    expect(seventh.contains(121, 4)).toBe(false);
-    expect(seventh.contains(121, 5)).toBe(true);
+    expect(sixth.contains(121, 3)).toBe(true);
+    expect(sixth.contains(121, 4)).toBe(false);
+    expect(seventh.contains(121, 3)).toBe(false);
+    expect(seventh.contains(121, 4)).toBe(true);
     expect(reviewBounds(at('juz', 10))?.start).toBe(182);
     expect(reviewBounds(at('hizb', 11, 12))?.end).toBe(121);
     expect(reviewBounds(at('surah', 114))?.end).toBe(604);
+  });
+
+  it('aligns all shipped verse markers, including shared pages, to their readings', async () => {
+    const pages = parseMushafText(readFileSync('public/data/mushaf.txt', 'utf8'));
+    expect(pages).toHaveLength(604);
+    let count = 0;
+    for (const { pageNumber, text } of pages) {
+      const expected = await getPageAyahRefs(pageNumber);
+      const parsed = tokenizeReviewPage(text, pageNumber);
+      expect(parsed.verseNumbers, 'page ' + pageNumber).toEqual(expected.map(v => v.ayah));
+      count += expected.length;
+    }
+    expect(count).toBe(6236);
+    expect((await getPageAyahRefs(121))[4]).toEqual({ surah: 5, ayah: 82 });
   });
 
   it.each([['juz', 30], ['hizb', 60], ['surah', 114]] as const)('covers all %s boundaries', (type, count) => {

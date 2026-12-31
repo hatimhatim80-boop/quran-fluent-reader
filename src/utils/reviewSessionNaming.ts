@@ -2,7 +2,8 @@ import { SURAH_NAMES } from '@/utils/quranPageIndex';
 import boundaries from '@/data/reviewBoundaries.json';
 import type { SRSScope } from '@/components/SRSScopeSelector';
 
-// From the bundled Tanzil metadata and text. Each pair is [page, zero-based
+// Match the sequence of verses from Tanzil to the line breaks in the bundled
+// mushaf.txt, which differ on some pages. Each pair is [page, zero-based
 // verse offset on that page]. The end of a range is the next start, exclusive.
 // Keep this available synchronously, including before the reader is mounted.
 export interface ReviewSessionNameScope { type: string; from: number; to: number }

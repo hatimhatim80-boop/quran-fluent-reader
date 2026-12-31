@@ -21,7 +21,12 @@ const mock = vi.hoisted(() => {
 });
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', isPluginAvailable: () => true },
-  registerPlugin: () => mock.plugin,
+  registerPlugin: () => new Proxy(mock.plugin, {
+    get(target, key, receiver) {
+      if (key === 'then') throw new Error('Do not resolve Capacitor plugin proxies as promises');
+      return Reflect.get(target, key, receiver);
+    },
+  }),
 }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
