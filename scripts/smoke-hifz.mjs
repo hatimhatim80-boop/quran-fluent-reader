@@ -497,7 +497,7 @@ try {
   await page.goto(base + '/sessions');
   await btn('تغيير نطاق المراجعة').click();
   await test('session-title-preview-name').waitFor();
-  await page.getByRole('button',{name:/ص153/}).first().click();
+  await page.getByRole('button',{name:/ص\s*153/}).first().click();
   await page.getByRole('tab', {name:'الصفحات'}).click();
   await page.getByPlaceholder('بحث عن صفحة...').fill('260');
   await page.getByText('الصفحة 260', {exact:true}).first().click();
@@ -510,6 +510,7 @@ try {
   await hamza.waitFor();
   assert.ok(await hamza.evaluate(el=>getComputedStyle(el).fontFamily.includes('UthmanicHafs22')));
   await snap('16-afidah');
+  await hamza.screenshot({path:'checks/afidah-word.png'});
   for(const [width,height] of [[320,568],[412,892],[740,360]]) {
     await page.setViewportSize({width,height});
     await assertFitted(width+'x'+height);

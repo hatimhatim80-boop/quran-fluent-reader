@@ -60,3 +60,10 @@
 .review-options [data-testid="tahfeez-session-review-settings"] p.text-xs { color:hsl(var(--foreground)); font-weight:600; }
 .review-options [data-testid="tahfeez-session-review-settings"] .flex { flex-wrap:wrap; }
 .review-options [data-testid="tahfeez-session-review-settings"] .flex > button { flex-shrink: 0; }
+/* In the immersive view, old session confirmations cannot cover the bottom
+   rating buttons or the last line. Error/permission messages stay visible. */
+body:has([data-testid="review-live"][data-immersive="true"]) [data-sonner-toast][data-type="success"] {
+  display: none !important;
+  pointer-events: none !important;
+}
+.review-paper .quran-page span[data-review-token] { line-height: 1.55; }

@@ -497,8 +497,8 @@ export function SRSReviewSession({
     setRevealedWords(totalCardWords);
     setAutoPaused(false);
     setAnswerRevealed(true);
-    toast.success('اكتمل التسميع');
-  }, [finishing, spoken, totalCardWords]);
+    if (!hifz) toast.success('اكتمل التسميع');
+  }, [finishing, spoken, totalCardWords, hifz]);
   // Keep the text mounted so controls never reset scroll or the cursor.
   const listeningToReview = !!prompt && recitation.isListening && !answerRevealed && !recitation.error;
   const [controlsTap, setControlsTap] = useState(0);
@@ -778,6 +778,9 @@ export function SRSReviewSession({
           showControls();
         }
       } : undefined}>
+      {hifz && <span className="sr-only" aria-live="polite">
+        {recitation.completed ? 'اكتمل التسميع' : ''}
+      </span>}
       {/* Card Index */}
       <ReviewCardIndex
         open={showIndex}

@@ -111,6 +111,16 @@ jobs:
           grep -q "NoorSpeechPlugin" android/app/src/main/java/app/lovable/p9444b7b6261c4f408a4fa03f717ae338/MainActivity.java
           grep -q "android.permission.RECORD_AUDIO" android/app/src/main/AndroidManifest.xml
 
+      - name: Check the Android assets on mobile layouts with simulated recognition
+        if: startsWith(github.ref, 'refs/heads/apk-build-hifz-android-')
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qfr-smoke" --no-audit --no-fund --no-package-lock playwright-core@1.56.1
+          ln -s "$RUNNER_TEMP/qfr-smoke/node_modules/playwright-core" node_modules/playwright-core
+          export CHROME_BIN=$(command -v google-chrome)
+          export QFR_PREVIEW="$PWD/android/app/src/main/assets/public"
+          (cd "$QFR_PREVIEW" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/ui.sha256")
+          node scripts/smoke-hifz.mjs
+
       - name: Prepare isolated Android application for review testing
         if: startsWith(github.ref, 'refs/heads/apk-build-hifz-android-')
         run: |
@@ -156,7 +166,8 @@ jobs:
           unzip -tq "$APK"
           sha256sum "$APK" > checks/apk.sha256
           unzip -qo "$APK" 'assets/public/*' -d "$RUNNER_TEMP/preview"
-          echo "QFR_PREVIEW=$RUNNER_TEMP/preview/assets/public" >> "$GITHUB_ENV"
+          (cd "$RUNNER_TEMP/preview/assets/public" && sha256sum --quiet --check "$RUNNER_TEMP/ui.sha256")
+          echo "PASS tested web assets match the signed APK byte for byte"
 
       - name: Upload signed review APK
         if: startsWith(github.ref, 'refs/heads/apk-build-hifz-android-')
@@ -165,14 +176,6 @@ jobs:
           name: quran-fluent-review-7
           path: release-output/*.apk
           if-no-files-found: error
-
-      - name: Test the packaged mobile UI using simulated speech results
-        if: startsWith(github.ref, 'refs/heads/apk-build-hifz-android-')
-        run: |
-          npm install --prefix "$RUNNER_TEMP/qfr-smoke" --no-audit --no-fund --no-package-lock playwright-core@1.56.1
-          ln -s "$RUNNER_TEMP/qfr-smoke/node_modules/playwright-core" node_modules/playwright-core
-          export CHROME_BIN=$(command -v google-chrome)
-          node scripts/smoke-hifz.mjs
 
       - name: Save mobile review checks
         if: always() && startsWith(github.ref, 'refs/heads/apk-build-hifz-android-')
