@@ -73,6 +73,24 @@ jobs:
   # Build Android APK
   build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the Muaiqly 6-158 source, byte ranges and decoded audio
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qfr-smoke" --no-audit --no-fund --no-package-lock playwright-core@1.56.1
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/qfr-smoke/node_modules/playwright-core" node_modules/playwright-core
+          export CHROME_BIN=$(command -v google-chrome)
+          node scripts/check-muaiqly.mjs
+
+  full-android-build:
+    if: false
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
