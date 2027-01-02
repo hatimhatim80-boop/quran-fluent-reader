@@ -152,6 +152,19 @@ describe('Waqf and short recognition turns',()=>{
     expect(push('قل')).toBe(34);
     expect(push(c,true)).toBe(37);
   });
+  it('distinguishes the two أو يأتي phrases only in a stream of distinct short blocks',()=>{
+    const s=new ReviewStream(words);
+    const packet=(text:string)=>s.accept({alternatives:[text],isFinal:false});
+    expect(packet('هل ينظرون إلا')).toBe(3);
+    expect(packet('أن تأتيهم الملائكة')).toBe(6);
+    expect(packet('أو يأتي ربك')).toBe(9);
+    expect(packet('أو يأتي ربك')).toBe(9);
+    expect(packet('أو يأتي بعض')).toBe(12);
+    expect(packet('آيات ربك')).toBe(14);
+    const revision=new ReviewStream(words.slice(6));
+    expect(revision.accept({alternatives:['أو يأتي ربك'],isFinal:false})).toBe(3);
+    expect(revision.accept({alternatives:['أو يأتي بعض'],isFinal:false})).toBe(3);
+  });
   it('accepts only exact splits, preserving neither stale fragments nor unrelated runs',()=>{
     expect(positions(words.join(' '),[a,'يو','م يأتي'])).toEqual([14,14,16]);
     expect(positions(words.join(' '),[a,'يو','كتاب','م يأتي'])).toEqual([14,14,14,14]);

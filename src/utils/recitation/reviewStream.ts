@@ -24,6 +24,7 @@ export class ReviewStream {
   private openingTail: string[] = [];
   private pausePrefix = '';
   private pauseSpelling = '';
+  private blockWidth = 0;
   private fragment = '';
 
   constructor(words: string[], runs?: number[]) {
@@ -34,6 +35,7 @@ export class ReviewStream {
 
   beginTurn() {
     this.cursor.reset();
+    this.blockWidth = 0;
     this.pausePrefix = '';
     this.pauseSpelling = '';
     this.fragment = '';
@@ -187,6 +189,7 @@ export class ReviewStream {
       if (this.cursor.lastTranscript && this.openingAt === this.position) {
         this.openingTail = this.cursor.lastTranscript.split(' ').slice(-3);
       }
+      this.blockWidth = 0;
       this.cursor.lastTranscript = '';
       this.cursor.consumedTokens = 0;
       return this.position;
@@ -240,6 +243,23 @@ export class ReviewStream {
       }
       const engine = new WordByWordEngine(this.words, before);
       cursor.feed(engine, this.flat, this.indices, [{transcript:input}], isFinal);
+      // Android can report separate fixed-size partials without emitting
+      // a segment event. Two such blocks must already have been observed.
+      // In 6:158 "أو يأتي ربك" and "أو يأتي بعض" share their opening. A
+      // revision or duplicate must not fill the next phrase: only a complete,
+      // different block matching every next word of the same run qualifies.
+      if (engine.getState().pos === before && this.blockWidth >= 3 &&
+          this.flat[before-1]?.a === this.flat[before+this.blockWidth-1]?.a) {
+        const previous = this.cursor.lastTranscript;
+        const value = normalizeArabic(input);
+        const block = value.split(' ');
+        if (block.length === this.blockWidth && value !== previous &&
+            previous.startsWith(block[0]+' '+block[1]+' ') &&
+            block.every((w,i) => w === normalizeArabic(this.words[before+i]))) {
+          cursor.reset();
+          cursor.feed(engine, this.flat, this.indices, [{transcript:input}], isFinal);
+        }
+      }
       const next = engine.getState().pos;
       if (!selected || next > this.position) {
         this.position = next;
@@ -248,7 +268,16 @@ export class ReviewStream {
       }
       if (this.position === this.words.length) break;
     }
-    if (selected) this.cursor = selected;
+    if (selected) {
+      if (isFinal || selected.lastTranscript !== this.cursor.lastTranscript) {
+        const width = this.position - before;
+        this.blockWidth = !isFinal && width >= 3 && width <= 12 &&
+          this.cursor.consumedTokens === width && selected.consumedTokens === width &&
+          this.cursor.lastTranscript.split(' ').length === width &&
+          selected.lastTranscript.split(' ').length === width ? width : 0;
+      }
+      this.cursor = selected;
+    }
     if (pending !== null) {
       // Only a corrected opening in a revised result or a separate repetition
       // can verify the dual. A later قال (7:24) must never verify it.
