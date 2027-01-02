@@ -111,10 +111,76 @@ const verifyInk = async (name, count) => {
     assert.ok(word.ink >= 4, 'No visible letters in ' + JSON.stringify(word));
   }
 };
+const revealControls = async () => {
+  const view=test('review-live');
+  await view.waitFor();
+  if (await view.getAttribute('data-controls-hidden') === 'true') {
+    await page.locator('[data-review-scroll-container]').tap({position:{x:140,y:108}});
+  }
+  await page.locator('button[title="إعدادات الجلسة"]').first().waitFor();
+};
+const assertFitted = async (label) => {
+  await page.locator('[data-testid="review-live"][data-controls-hidden="true"]').waitFor();
+  await page.locator('[data-fit-page="true"]').first().waitFor();
+  await page.evaluate(async () => {await document.fonts.ready;});
+  await page.waitForTimeout(470);
+  assert.equal(await test('review-live').locator('button:visible').count(),0);
+  assert.equal(await test('review-live').getByText(/^صفحة [0-9]+$/).count(),0);
+  const measure = await page.locator('[data-review-scroll-container]').evaluate(area => {
+    const paper = area.querySelector('.review-paper'), block=paper.querySelector('.quran-page');
+    return [area.clientWidth,area.clientHeight,area.scrollWidth,area.scrollHeight,
+      block.scrollWidth,block.clientWidth,parseFloat(getComputedStyle(block).fontSize)];
+  });
+  assert.ok(measure[2]<=measure[0]+1 && measure[3]<=measure[1]+1 &&
+    measure[4]<=measure[5]+1 && measure[6]>=9, label+' overflow '+JSON.stringify(measure));
+  console.log('PASS page fits',label,measure.join(','));
+};
+const openPreferences = async () => {
+  await revealControls();
+  await page.locator('button[title="إعدادات الجلسة"]').first().click();
+  await test('review-settings-screen').waitFor();
+  assert.ok(await test('review-settings-screen').evaluate(el=>el.offsetWidth===window.innerWidth&&el.offsetHeight>=window.innerHeight-1));
+};
+const closePreferences = async () => {
+  await test('close-review-settings').click();
+  await test('review-settings-screen').waitFor({state:'hidden'});
+};
+const audioControls = async () => {
+  // Synthetic media elements and separate local entries for 4:147 and 4:150.
+  await page.evaluate(async () => {
+    await new Promise((resolve,reject)=>{
+      const req=indexedDB.open('quran-audio',2);
+      req.onupgradeneeded=()=>{ for(const k of ['files','meta']) if(!req.result.objectStoreNames.contains(k)) req.result.createObjectStore(k); };
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{
+        const db=req.result;
+        const tx=db.transaction('files','readwrite');
+        for(const ayah of [147,150]) tx.objectStore('files').put(
+          new Blob([new Uint8Array(4096+ayah)],{type:'audio/mpeg'}), 'kfgqpc:kfgqpc-hudhaify-hafs:hafs:004'+ayah);
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onerror=()=>reject(tx.error);
+      };
+    });
+  });
+  for (const [direction, number] of [['previous',147],['next',150]]) {
+    await revealControls();
+    await test('play-'+direction).click();
+    await page.waitForFunction(n=>window.lastPlayed===n,number);
+    await page.locator('[data-playing-audio="true"][data-controls-hidden="true"]').waitFor();
+    assert.equal(await test('review-live').locator('button:visible').count(),0);
+    await waitWords(0,28);
+    await revealControls();
+    await test('stop-review-audio').click();
+    await page.locator('[data-playing-audio="false"]').waitFor();
+  }
+  console.log('PASS previous and following audio around both hidden verses, hide, touch and stop');
+};
+
 const assertCard = async (p, index) => {
   await test('review-live').waitFor();
   assert.equal(await test('review-live').getAttribute('data-page'), String(p));
   assert.equal(await test('review-live').getAttribute('data-verse-index'), String(index));
+  await revealControls();
   assert.equal(await test('review-session-title').innerText(), title);
 };
 try {
@@ -129,6 +195,11 @@ try {
   page.on('pageerror', e => { errors.push(e.message); console.error('PAGE ERROR', e.message); });
   page.on('dialog', d => d.accept());
   await page.addInitScript(() => {
+    window.Audio = class extends EventTarget {
+      async play(){window.lastPlayed=(await (await fetch(this.src)).blob()).size-4096;}
+      pause(){}
+      removeAttribute(){this.src='';}
+    };
     window.SpeechRecognition = class {
       start(){ window.testSpeech = this; this.onstart?.(); }
       stop(){ this.onend?.(); }
@@ -169,6 +240,9 @@ try {
   assert.equal(await test('tahfeez-session-review-settings').getByText('إخفاء آيات', {exact:true}).getAttribute('aria-pressed'),'true');
   await snap('02-setup');
   await test('start-review').click();
+  await assertFitted('4:148');
+  await snap('00-full-mushaf');
+  await audioControls();
   await assertCard(102, 0);
   await waitWords(0, 28);
   assert.equal(await test('review-live').getAttribute('data-passage-size'), '2');
@@ -180,6 +254,7 @@ try {
   assert.equal(face,true);
   await snap('02-card');
   console.log('PASS Juz 6 starts on page 102, verse index 0');
+  await revealControls();
   await test('recite-answer').click();
   await hiddenControls();
   const first = 'لا يحب الله الجهر بالسوء من القول إلا من ظلم وكان الله سميعا عليما';
@@ -247,6 +322,7 @@ try {
   await assertCard(102, 0);
   await waitWords(0, 28);
   console.log('PASS title and two-verse setting survived reload, spoken answers reset');
+  await revealControls();
   await test('recite-answer').click();
   await hiddenControls();
   for (let i=0; i<expected.length; i+=2) {
@@ -261,6 +337,7 @@ try {
   }
   console.log('PASS fourteen two-word segments, including a recognizer restart after word 2 and across ayahs');
   await page.locator('[data-revealed="true"]').waitFor();
+  await revealControls();
   await btn('مدد مراجعة أطول').click();
   await btn('يوم').click();
   await page.locator('[data-verse-index="2"][data-revealed="false"]').waitFor();
@@ -270,14 +347,60 @@ try {
   await page.goto(base + '/sessions');
   await btn('استئناف').click();
   await assertCard(102, 2);
+  await openPreferences();
+  await snap('11-full-settings');
+  await test('settings-colors').click();
+  await test('highlight-previous-mint').click();
+  await test('highlight-next-rose').click();
+  await snap('12-colors');
+  await test('settings-audio').click();
+  await snap('13-audio');
+  await test('settings-page').click();
+  await snap('14-display');
+  await test('font-smaller').click();
+  assert.equal(await test('fit-toggle').getAttribute('aria-checked'),'false');
+  await closePreferences();
+  await page.locator('[data-fit-page="false"]').waitFor();
+  const manualSize=await page.locator('.review-paper .quran-page').first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+  assert.ok(manualSize<16,'Manual size '+manualSize);
+  await openPreferences();
+  await test('settings-page').click();
+  await test('fit-toggle').click();
+  await test('immersive-toggle').click();
+  await closePreferences();
+  await page.locator('[data-immersive="false"][data-controls-hidden="false"]').waitFor();
+  await openPreferences();
+  await test('settings-page').click();
+  await test('immersive-toggle').click();
+  await closePreferences();
+  await assertFitted('review-4:150');
+  const checkSides=async()=>{
+    for (const [dir,color] of [['previous','23, 136, 102'],['next','206, 80, 129']]) {
+      const first=page.locator('[data-review-neighbor="'+dir+'"]').first();
+      await first.waitFor();
+      const bg=await first.evaluate(e=>getComputedStyle(e).backgroundColor);
+      assert.ok(bg.includes(color),dir+' unexpected shade '+bg);
+    }
+  };
+  await checkSides();
+  await snap('15-both-colors');
+  await page.waitForTimeout(600);
+  await page.goto(base+'/sessions');
+  await btn('استئناف').click();
+  await page.locator('[data-page="102"][data-verse-index="2"]').waitFor();
+  await checkSides();
+  await assertFitted('restored');
+  console.log('PASS separate saved backgrounds, fullscreen settings and manual Hafs shrinking');
+  await revealControls();
   const settings = page.locator('button[title="إعدادات الجلسة"]').first();
   await settings.click();
   const options = test('tahfeez-session-review-settings');
   await options.getByText('إخفاء كلمات', {exact:true}).click();
   await test('hide-words-3').click();
   await test('blank-position-start').click();
-  await settings.click();
+  await closePreferences();
   await waitWords(0, 3);
+  await revealControls();
   await test('recite-answer').click();
   await hiddenControls();
   await transcript('إن');
@@ -288,14 +411,16 @@ try {
   await page.locator('[data-revealed="true"]').waitFor();
   assert.equal(await page.locator('[data-revealed-word="true"]').count(),3);
   console.log('PASS group rating survived reload and hidden-word mode revealed precisely three blanks');
+  await revealControls();
   await settings.click();
   await options.getByText('إخفاء آيات', {exact:true}).click();
   await test('hide-ayat-10').click();
-  await settings.click();
+  await closePreferences();
   await page.locator('[data-passage-size="10"][data-revealed="false"]').waitFor();
   assert.equal(await page.locator('[data-review-page="102"]').count(),1);
   assert.equal(await page.locator('[data-review-page="103"]').count(),1);
   assert.equal(await page.locator('[data-revealed-word], [data-revealed-ayah]').count(),0);
+  await revealControls();
   await btn('إظهار الإجابة').click();
   await page.locator('[data-revealed="true"]').waitFor();
   assert.equal(await page.locator('[data-blanked="true"]').count(),0);
@@ -326,7 +451,9 @@ try {
   await test('hide-ayat-1').click();
   await test('start-review').click();
   await page.locator('[data-page="153"][data-verse-index="0"]').waitFor();
+  await assertFitted('7:23');
   await waitWords(0,12);
+  await revealControls();
   await test('recite-answer').click();
   await hiddenControls();
   await transcript('قالا');
@@ -339,6 +466,7 @@ try {
   await btn('إيقاف التسميع').click();
   await btn('من البداية').click();
   await waitWords(0,12);
+  await revealControls();
   await test('recite-answer').click();
   await hiddenControls();
   await segment('قال');
@@ -364,6 +492,30 @@ try {
   assert.equal(await page.locator('[data-revealed-ayah="true"]').count(),12);
   await snap('10-aaraf-completed');
   console.log('PASS 7:23 page 153: exact first word, clipped opening, 11/12, voice correction alone, all 12 visible');
+
+  await page.waitForTimeout(600);
+  await page.goto(base + '/sessions');
+  await btn('تغيير نطاق المراجعة').click();
+  await test('session-title-preview-name').waitFor();
+  await page.getByRole('button',{name:/ص153/}).first().click();
+  await page.getByRole('tab', {name:'الصفحات'}).click();
+  await page.getByPlaceholder('بحث عن صفحة...').fill('260');
+  await page.getByText('الصفحة 260', {exact:true}).first().click();
+  await page.getByTestId('session-title-preview-name').filter({hasText:'260'}).waitFor();
+  if (await confirmPage.isVisible()) await confirmPage.click();
+  await test('start-review').click();
+  await page.locator('[data-page="260"][data-verse-index="0"]').waitFor();
+  await assertFitted('14:37');
+  const hamza = page.locator('[data-hamza-carrier="true"]').filter({hasText:'أَفۡـِٔدَةٗ'}).first();
+  await hamza.waitFor();
+  assert.ok(await hamza.evaluate(el=>getComputedStyle(el).fontFamily.includes('UthmanicHafs22')));
+  await snap('16-afidah');
+  for(const [width,height] of [[320,568],[412,892],[740,360]]) {
+    await page.setViewportSize({width,height});
+    await assertFitted(width+'x'+height);
+    await snap('fit-'+width);
+  }
+  console.log('PASS page 260 has a visible hamza carrier at 14:37 and fits at all tested sizes');
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) {

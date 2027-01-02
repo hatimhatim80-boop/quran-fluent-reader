@@ -1,3 +1,6 @@
+import { reviewGlyphs, dictationHint } from '@/utils/reviewText';
+import { normalizeArabic } from '@/utils/recitation/quranHelpers';
+import { previousAyahRef, nextAyahRef } from '@/utils/pageAyahRefs';
 import { readFileSync } from 'node:fs';
 import { parseMushafText } from '@/utils/quranParser';
 import { tokenizeReviewPage } from '@/utils/reviewPageTokens';
@@ -94,5 +97,38 @@ describe('Al-Araf 7:23 in the packaged mushaf', () => {
     expect(both.unconfirmed).toBe(0);
     expect(frame(both,'قالا')).toBe(14);
     expect(both.unconfirmed).toBeNull();
+  });
+});
+
+describe('Hafs joiners and adjacent audio', () => {
+  const pages = parseMushafText(readFileSync('public/data/mushaf.txt', 'utf8'));
+  it('keeps the original 14:37 word and seats the hamza on a visible stroke', () => {
+    const page=pages[259];
+    const tokens=tokenizeReviewPage(page.text,260);
+    const words=tokens.ayahGroups[tokens.verseNumbers.indexOf(37)];
+    const original=words.find(t=>t.text.includes('فۡ\u200dِٔد'))!;
+    expect(original.text).toBe('أَفۡ\u200dِٔدَةٗ');
+    expect(reviewGlyphs(original.text)).toBe('أَفۡـِٔدَةٗ');
+    expect(dictationHint(original.text)).toBe('أفئدة');
+    const stream = new ReviewStream(words.slice(words.indexOf(original),words.indexOf(original)+4).map(t=>t.text));
+    expect(stream.hints()).toContain('أفئدة');
+    expect(stream.accept({alternatives:['أفكار'],isFinal:false})).toBe(0);
+    expect(stream.accept({alternatives:['أفئدة من الناس تهوي'],isFinal:false})).toBe(4);
+  });
+  it('never turns a joiner into a word boundary anywhere in the shipped Quran',()=>{
+    const tokens=pages.flatMap(p=>p.text.split(/\s+/).filter(w=>w.includes('\u200d')));
+    expect(tokens.length).toBeGreaterThan(500);
+    for(const word of tokens) {
+      expect(normalizeArabic(word)).not.toContain(' ');
+      expect(reviewGlyphs(word).replace(/ـ/g,'')).toBe(word.replace(/\u200d(?=[\u0654\u0655\u06e7\u06e8])|ـ/g,''));
+    }
+    expect(positions('أَفۡ‍ِٔدَةٗ يَسۡ‍َٔلُونَكَ شَيۡ‍ٔٗا',['أفئدة','يسألونك','شيئا'])).toEqual([1,2,3]);
+  });
+  it('stays inside a surah unless explicitly enabled, never crosses the end of the Book',()=>{
+    expect(previousAyahRef({surah:7,ayah:23})).toEqual({surah:7,ayah:22});
+    expect(nextAyahRef({surah:7,ayah:23})).toEqual({surah:7,ayah:24});
+    expect(nextAyahRef({surah:1,ayah:7})).toBeNull();
+    expect(nextAyahRef({surah:1,ayah:7},true)).toEqual({surah:2,ayah:1});
+    expect(nextAyahRef({surah:114,ayah:6},true)).toBeNull();
   });
 });

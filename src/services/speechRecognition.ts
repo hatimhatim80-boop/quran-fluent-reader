@@ -24,6 +24,7 @@ export interface RecognitionOptions {
   onRecognitionFrame?: (frame: import('@/utils/recitation/reviewStream').RecognitionFrame) => void;
   /** Quran words/phrases that bias the native recognizer towards the recited text. */
   contextualStrings?: string[];
+  nextTurnHints?: () => string[];
 }
 
 export interface LanguageCheck { lang: string; supported: boolean; substituted: boolean }
@@ -114,6 +115,7 @@ interface NoorSpeechPlugin {
   openSettings(): Promise<void>;
   checkMicPermission(): Promise<{ microphone: string }>;
   requestMicPermission(): Promise<{ microphone: string }>;
+  updateReviewHints?(options: {contextualStrings: string[]}): Promise<void>;
   start(options: { language: string; contextualStrings?: string[]; preferOffline?: boolean; continuousReview?: boolean }): Promise<void>;
   stop(): Promise<void>;
   forceStop(): Promise<void>;
@@ -265,6 +267,9 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
           if (!current()) return;
           if (data?.state === 'restarting') {
             options.onRecognitionFrame?.({ alternatives:[], isFinal:true });
+            if (options.nextTurnHints && !this.stopRequested) {
+              void plugin.updateReviewHints?.({contextualStrings:options.nextTurnHints()})?.catch(() => {});
+            }
             return;
           }
           if (data?.state === 'speaking') {

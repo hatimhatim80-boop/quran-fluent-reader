@@ -1,4 +1,7 @@
 import React, { useMemo, useEffect, useRef, useCallback, useState } from 'react';
+import { ReviewPaper } from './ReviewPaper';
+import { ReviewDisplayContext, highlightStyle, type Neighbor } from './ReviewDisplay';
+import { reviewGlyphs } from '@/utils/reviewText';
 import { QuranPage } from '@/types/quran';
 import { normalizeArabic } from '@/utils/quranParser';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -400,8 +403,9 @@ export function TahfeezQuizView({
 
   // Memorization SRS review highlights the ayahs adjacent to the selected
   // ayah. This also applies when only words are hidden inside the ayah.
+  const display = React.useContext(ReviewDisplayContext);
   const reviewContextKeys = useMemo(() => {
-    const keys = new Set<string>();
+    const keys = new Map<string,Neighbor>();
     if (blankingComputation.generationPath !== 'forceAyahIds' &&
         blankingComputation.generationPath !== 'forceAyahIndices' &&
         blankingComputation.generationPath !== 'forceBlankedKeys') return keys;
@@ -413,7 +417,7 @@ export function TahfeezQuizView({
     selectedIndices.forEach(index => {
       for (const neighbor of [index - 1, index + 1]) {
         if (selectedIndices.has(neighbor)) continue;
-        ayahGroups[neighbor]?.forEach(token => keys.add(token.key));
+        ayahGroups[neighbor]?.forEach(token => keys.set(token.key,neighbor < index ? 'previous' : 'next'));
       }
     });
     return keys;
@@ -637,7 +641,7 @@ export function TahfeezQuizView({
       const lineElements: React.ReactNode[] = [];
 
       for (let tokenIdx = 0; tokenIdx < tokens.length; tokenIdx++) {
-        const t = tokens[tokenIdx];
+        const t = reviewPage ? reviewGlyphs(tokens[tokenIdx]) : tokens[tokenIdx];
         const isSpace = /^\s+$/.test(t);
         if (isSpace) {
           lineElements.push(<span key={`${lineIdx}-${tokenIdx}`}>{t}</span>);
@@ -705,6 +709,7 @@ export function TahfeezQuizView({
               key={key}
               dir="rtl"
               data-review-token={key}
+              data-hamza-carrier={reviewGlyphs(tokens[tokenIdx]) !== tokens[tokenIdx] || undefined}
               data-unconfirmed={checkWord || undefined}
               data-blanked={shouldHide || undefined}
               data-revealed-word={shouldShowAsRevealed || undefined}
@@ -867,11 +872,16 @@ export function TahfeezQuizView({
               onClick={storeClickHandler} style={wordInline}>{t}</span>
           );
         } else {
-          const isReviewContext = reviewContextKeys.has(key);
+          const side = reviewContextKeys.get(key);
+          const isReviewContext = !!side && (!reviewPage || display[side] !== 'off');
+          const highlight = reviewPage && side ? highlightStyle(display,side) : undefined;
           lineElements.push(
-            <span key={`${lineIdx}-${tokenIdx}`} className={`${storeMode ? 'tahfeez-store-target' : ''}${isStored ? ' tahfeez-stored' : ''}${isReviewContext ? ` ${reviewContextClass}` : ''}`}
+            <span key={`${lineIdx}-${tokenIdx}`} className={`${storeMode ? 'tahfeez-store-target' : ''}${isStored ? ' tahfeez-stored' : ''}${isReviewContext && !reviewPage ? ` ${reviewContextClass}` : ''}`}
+              data-review-word={reviewPage ? key : undefined}
+              data-hamza-carrier={reviewPage && tokens[tokenIdx] !== t || undefined}
+              data-review-neighbor={reviewPage ? side : undefined}
               data-review-context-ayah={isReviewContext ? 'true' : undefined}
-              onClick={storeClickHandler} style={storeMode ? { cursor: 'pointer' } : undefined}>{t}</span>
+              onClick={storeClickHandler} style={storeMode ? { cursor: 'pointer' } : highlight}>{t}</span>
           );
         }
       }
@@ -894,10 +904,10 @@ export function TahfeezQuizView({
           style={bundledReviewFont ? {
             fontFamily: '"UthmanicHafs22", "Amiri Quran", serif',
             fontWeight: 400, fontSynthesis: 'none', letterSpacing: 'normal',
-            fontSize: 'max(1.25rem, var(--quran-font-size, 1.25rem))',
+            fontSize: 'var(--review-size, var(--quran-font-size, 1rem))',
           } : undefined}
         >{elements}</div>;
-  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg, reviewContextKeys, reviewContextClass, reviewPage, unconfirmedKey, bundledReviewFont, dotScale, waqfDisplayMode]);
+  }, [lines, blankedKeys, activeBlankKey, revealedKeys, revealedAyahKeySet, showAll, isLines15, storeMode, storedItems, onStoreWord, page.pageNumber, inlineMCQ, inlineMCQOptions, inlineMCQFeedback, inlineMCQSelected, revealedAyahColor, revealedAyahStyle, revealedColor, revealedWithBg, reviewContextKeys, reviewContextClass, display, reviewPage, unconfirmedKey, bundledReviewFont, dotScale, waqfDisplayMode]);
 
 
   // Auto-scroll active blank into view — minimal scroll, only when needed
@@ -1008,6 +1018,10 @@ export function TahfeezQuizView({
       generationPath: debugInfo.generationPath,
     });
   }, [debugInfo, page.pageNumber]);
+
+  if (reviewPage) return (
+    <ReviewPaper page={page.pageNumber} style={pageFrameStyle}>{renderedContent}</ReviewPaper>
+  );
 
   return (
     <div ref={autoFlowRef} className="page-frame p-4 sm:p-6" style={{ ...pageFrameStyle, ...(isAutoFlow15 ? { aspectRatio: '3 / 4.2', overflow: 'hidden' } : {}) }} dir={textDirection}>

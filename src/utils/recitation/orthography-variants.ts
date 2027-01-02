@@ -59,7 +59,8 @@ export function matchesFinalHamzaAlefVariant(expectedRaw: string, heard: string)
  */
 const MARK = /[\u064B-\u065F\u0670\u06D6-\u06E4\u06E7-\u06ED]/;
 export function rasmPattern(expectedRaw: string): RegExp | null {
-  const src = (expectedRaw || "").trim();
+  // Match a supported hamza carrier but never a literal invisible joiner.
+  const src = (expectedRaw || "").trim().replace(/\u200d/g, "\u0640");
   if (!src || /\s/.test(src)) return null;
   const clusters: { b: string; m: string }[] = [];
   for (const ch of src) {
@@ -125,12 +126,19 @@ export function matchesGeminateMimVariant(expectedRaw: string, heard: string): b
   return h === "مم" || h === "مما" || h === "منما";
 }
 
+// Cumulative alternatives repeatedly test the same expected words.
+const patterns = new Map<string, RegExp | null>();
+
 export function matchesRasmVariant(expectedRaw: string, heard: string): boolean {
   if (!heard) return false;
   const h = normalizeArabic(heard).replace(/\s+/g, "");
   if (h.length < 2) return false;
   if (h === normalizeArabic(expectedRaw).replace(/\s+/g, "")) return true;
-  const re = rasmPattern(expectedRaw);
+  if (!patterns.has(expectedRaw)) {
+    if (patterns.size >= 256) patterns.clear();
+    patterns.set(expectedRaw, rasmPattern(expectedRaw));
+  }
+  const re = patterns.get(expectedRaw);
   return !!re && re.test(h);
 }
 

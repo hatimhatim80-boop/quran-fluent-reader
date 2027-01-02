@@ -68,6 +68,9 @@ export interface TahfeezSessionSettings {
   voiceMode: boolean;
   matchLevel: string;
   revealedColor: string;
+  revealedAyahColor?: string;
+  revealedAyahStyle?: string;
+  showHiddenWordsPreview?: boolean;
   revealedWithBg: boolean;
   activeWordColor: string;
   singleWordMode: boolean;

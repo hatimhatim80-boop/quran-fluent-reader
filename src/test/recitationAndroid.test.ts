@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => {
     checkMicPermission: vi.fn(),
     requestMicPermission: vi.fn(),
     addListener: vi.fn(async (key, fn) => { events.set(key, fn); return { remove() { events.delete(key); } }; }),
+    updateReviewHints: vi.fn(async () => {}),
     getLastPartialResult: vi.fn(async () => ({ text: '' })),
     stop: vi.fn(),
     forceStop: vi.fn(async () => {}),
@@ -209,6 +210,20 @@ describe('Android microphone bridge with simulated Android callbacks', () => {
     expect(answer.completed).toBe(true);
     expect(answer.unconfirmed).toBeNull();
     expect(complete).toHaveBeenCalledOnce();
+  });
+
+  it('refreshes mid-verse hints at a native turn boundary without a second Start', async () => {
+    await render('فَٱجۡعَلۡ أَفۡ‍ِٔدَةٗ مِّنَ ٱلنَّاسِ');
+    await act(async () => { expect(await answer.start()).toBe(true); });
+    await act(async () => {
+      mock.events.get('segmentResults')!({text:'فاجعل أفئدة'});
+      mock.events.get('listeningState')!({state:'restarting'});
+    });
+    expect(answer.position).toBe(2);
+    expect(mock.plugin.updateReviewHints).toHaveBeenCalledWith({contextualStrings:expect.arrayContaining(['من الناس'])});
+    expect(mock.plugin.start).toHaveBeenCalledOnce();
+    await act(async () => { mock.events.get('partialResults')!({text:'من الناس'}); });
+    expect(answer.completed).toBe(true);
   });
 
   it('ignores a delayed result after the expected words change', async () => {

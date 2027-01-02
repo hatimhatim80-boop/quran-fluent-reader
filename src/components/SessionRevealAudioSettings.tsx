@@ -132,7 +132,7 @@ export function SessionRevealAudioSettings({
           ))}
         </div>
         <p className="text-[10px] text-muted-foreground/70">
-          التلاوة مستقلة تمامًا عن النص: تبقى الآية مخفية حتى تضغط للكشف عنها.
+          تبقى الآية مخفية أثناء الاستماع. المس المصحف للعودة إلى أزرار التحكم.
         </p>
         <Button
           size="sm"
@@ -140,7 +140,7 @@ export function SessionRevealAudioSettings({
           className="text-[11px] h-7 px-2.5 font-arabic"
           onClick={() => onCrossSurah(!crossSurah)}
         >
-          {crossSurah ? 'الآية السابقة تتجاوز حدود السورة' : 'لا تتجاوز حدود السورة (أول آية = بلا سابقة)'}
+          {crossSurah ? 'السماح بسماع الآية المجاورة من سورة أخرى' : 'حصر السماع في السورة الحالية'}
         </Button>
       </div>
 

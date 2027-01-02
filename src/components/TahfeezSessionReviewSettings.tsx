@@ -7,9 +7,10 @@ import { Switch } from '@/components/ui/switch';
 interface TahfeezSessionReviewSettingsProps {
   showDebugBadge?: boolean;
   wordCards?: boolean;
+  section?: 'all' | 'hiding' | 'colors';
 }
 
-export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge = false, wordCards = false }: TahfeezSessionReviewSettingsProps) {
+export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge = false, wordCards = false, section = 'all' }: TahfeezSessionReviewSettingsProps) {
   const {
     reviewMode,
     setReviewMode,
@@ -45,6 +46,7 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
   return (
     <div className="bg-card border border-border rounded-lg p-3 space-y-3 font-arabic" dir="rtl" data-testid="tahfeez-session-review-settings">
 
+      {section !== 'colors' && <>
       {wordCards ? <p className="text-xs leading-6 text-muted-foreground">تبدأ بطاقات الكلمات من الكلمة المحددة. لمراجعة آيات متتالية اختر «آيات» عند إعداد الجلسة.</p> :
       <div className="space-y-1.5">
         <p className="text-xs text-muted-foreground">نوع المراجعة</p>
@@ -274,6 +276,8 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
       </>
       )}
 
+      </>}
+      {section !== 'hiding' && <>
       {/* Revealed ayah highlight settings */}
       <div className="space-y-1.5 border-t border-border pt-3">
         <p className="text-xs text-muted-foreground">تمييز الآية بعد كشفها</p>
@@ -315,6 +319,8 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
         </div>
       </div>
 
+      </>}
+      {section !== 'colors' && <>
       {/* Hidden words preview toggle */}
       <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
         <div className="space-y-0.5">
@@ -323,6 +329,7 @@ export function TahfeezSessionReviewSettings({ showDebugBadge: _showDebugBadge =
         </div>
         <Switch checked={showHiddenWordsPreview} onCheckedChange={setShowHiddenWordsPreview} />
       </div>
+      </>}
 
     </div>
   );

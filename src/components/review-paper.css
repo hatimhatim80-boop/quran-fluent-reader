@@ -1,0 +1,62 @@
+.review-paper {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px clamp(9px, 3.2vw, 22px);
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+}
+.review-paper .quran-page {
+  width: 100%;
+  flex: none;
+  font-size: var(--review-size, 1rem);
+  line-height: var(--quran-line-height, 1.9);
+  word-spacing: .045em;
+  letter-spacing: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+  text-wrap: wrap;
+  text-align: justify;
+  text-align-last: center;
+  color: hsl(var(--foreground));
+  -webkit-font-smoothing: antialiased;
+}
+.review-paper .quran-page span[data-review-word],
+.review-paper .quran-page span[data-review-token] {
+  white-space: nowrap;
+  word-break: keep-all;
+  line-height: inherit;
+}
+.review-paper .quran-page .verse-number {
+  font-size: 1.04em;
+  min-width: 1.16em;
+  height: 1.26em;
+  vertical-align: middle;
+  padding: .01em .09em .12em;
+  border-width: 1px;
+  font-weight: normal;
+  box-shadow: none;
+}
+.review-paper .surah-header {
+  padding: .1em .3em;
+  margin: .25em auto;
+  font-size: 1em;
+  line-height: 1.45;
+  text-align: center;
+  text-align-last: center;
+}
+.review-paper .surah-header > span { font-size: 1em; }
+.review-paper .bismillah.bismillah-compact {
+  font: inherit !important;
+  margin: .12em 0 !important;
+  padding: 0 !important;
+}
+.review-options button:not([role="switch"]) { min-height: 38px; height: auto; white-space: normal; }
+.review-options .text-xs { font-size: .9rem; line-height: 1.65; }
+.review-options .text-\[11px\], .review-options .text-\[10px\] { font-size: .81rem; line-height: 1.6; }
+.review-options [data-testid="tahfeez-session-review-settings"] { border-radius: 1rem; padding: 1rem; }
+.review-options [data-testid="tahfeez-session-review-settings"] p.text-xs { color:hsl(var(--foreground)); font-weight:600; }
+.review-options [data-testid="tahfeez-session-review-settings"] .flex { flex-wrap:wrap; }
+.review-options [data-testid="tahfeez-session-review-settings"] .flex > button { flex-shrink: 0; }

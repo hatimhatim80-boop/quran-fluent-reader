@@ -64,3 +64,11 @@ export function previousAyahRef(ref: AyahRef, crossSurah = false): AyahRef | nul
   if (!count) return null;
   return { surah: prevSurah, ayah: count };
 }
+
+export function nextAyahRef(ref: AyahRef, crossSurah = false): AyahRef | null {
+  const count = VERSE_COUNTS[ref.surah];
+  if (!count || ref.ayah < 1 || ref.ayah > count) return null;
+  if (ref.ayah < count) return {surah:ref.surah, ayah:ref.ayah + 1};
+  if (!crossSurah || ref.surah >= 114) return null;
+  return {surah:ref.surah + 1, ayah:1};
+}

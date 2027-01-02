@@ -145,6 +145,7 @@ export function useRecitationAnswer({
     activeRef.current = true;
     const started = await speech.start('ar-SA', {
       contextualStrings: stream.current.hints(),
+      nextTurnHints: () => stream.current.hints(),
       onRecognitionFrame: frame => {
         if (ticket === attempt.current) receive(frame);
       },

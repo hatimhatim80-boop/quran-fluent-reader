@@ -2,6 +2,9 @@
 // revision faa0faf9a0cfa3c9053869e27351c17a587c6a35. Android and browser share this alignment code.
 export function normalizeArabic(value: string): string {
   return value
+    // A joining mark inside أفـٔدة / يسـٔلونك isn't whitespace.
+    .replace(/[\u200d\u0640]\u0654(?=\u0650)/gu, "ئ")
+    .replace(/\u200d/gu, "")
     .normalize("NFKC")
     // Superscript alif → regular alif BEFORE we strip other diacritics
     .replace(/\u0670/g, "\u0627")

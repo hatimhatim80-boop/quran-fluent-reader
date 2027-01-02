@@ -2,6 +2,7 @@ import { WordByWordEngine } from './word-by-word-engine';
 import { RecitationTranscriptCursor, type AlignWord } from './recitation-align';
 import { muqattaatContextualStrings, getMuqattaatAlias } from './muqattaat';
 import { normalizeArabic } from './quranHelpers';
+import { dictationHint } from '../reviewText';
 
 export interface RecognitionFrame {
   alternatives: string[];
@@ -36,9 +37,10 @@ export class ReviewStream {
   }
 
   hints() {
-    const start = this.unconfirmed ?? this.position;
+    const start = this.position < this.words.length ? this.position : (this.unconfirmed ?? this.position);
     const raw = this.words.slice(start, start + 100);
     const normalized = raw.map(normalizeArabic);
+    const usual = raw.map(dictationHint);
     const names = normalized.some(w => !!getMuqattaatAlias(w)) ? muqattaatContextualStrings() : [];
     // Bias Android towards short spoken phrases as well as isolated words.
     // Never join across an ayah or across unrelated hidden word positions.
@@ -51,7 +53,13 @@ export class ReviewStream {
         }
       }
     }
-    return Array.from(new Set([...phrases, ...names, ...normalized, ...raw].filter(Boolean))).slice(0,100);
+    // Include short phrases within the upcoming stretch too. The recognizer
+    // may reopen mid-verse, or transcribe a quiet word in context only.
+    for (let i=0; i<Math.min(16,raw.length-1); i++) {
+      if (this.flat[start+i].a === this.flat[start+i+1].a) phrases.push(usual.slice(i,i+2).join(' '));
+    }
+    const correction = this.unconfirmed === null ? [] : [dictationHint(this.words[this.unconfirmed])];
+    return Array.from(new Set([...correction, ...phrases, ...names, ...usual, ...normalized, ...raw].filter(Boolean))).slice(0,100);
   }
 
   /**

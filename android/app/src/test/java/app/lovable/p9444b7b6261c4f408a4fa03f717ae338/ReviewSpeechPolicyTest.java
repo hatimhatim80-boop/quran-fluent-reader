@@ -12,7 +12,9 @@ public class ReviewSpeechPolicyTest {
             assertTrue(policy.retryDelay("SPEECH_TIMEOUT") > 0);
         }
         policy.receivedText();
-        assertEquals(200, policy.retryDelay("NO_MATCH"));
+        assertEquals(100, policy.retryDelay("NO_MATCH"));
+        assertTrue(ReviewSpeechPolicy.POSSIBLE_PAUSE_MS < ReviewSpeechPolicy.COMPLETE_PAUSE_MS);
+        assertTrue(ReviewSpeechPolicy.NEXT_TURN_MS < 100);
         policy.stop();
         assertEquals(-1, policy.retryDelay("NO_MATCH"));
         assertEquals(-1, policy.retryDelay("NETWORK"));

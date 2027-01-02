@@ -20,6 +20,9 @@ export function captureTahfeezSettings(): TahfeezSessionSettings {
     voiceMode: s.voiceMode,
     matchLevel: s.matchLevel,
     revealedColor: s.revealedColor,
+    revealedAyahColor: s.revealedAyahColor,
+    revealedAyahStyle: s.revealedAyahStyle,
+    showHiddenWordsPreview: s.showHiddenWordsPreview,
     revealedWithBg: s.revealedWithBg,
     activeWordColor: s.activeWordColor,
     singleWordMode: s.singleWordMode,
@@ -75,6 +78,9 @@ export function applyTahfeezSettings(ts: Partial<TahfeezSessionSettings> | null 
   set('setVoiceMode', ts.voiceMode);
   set('setMatchLevel', ts.matchLevel);
   set('setRevealedColor', ts.revealedColor);
+  set('setRevealedAyahColor', ts.revealedAyahColor);
+  set('setRevealedAyahStyle', ts.revealedAyahStyle);
+  set('setShowHiddenWordsPreview', ts.showHiddenWordsPreview);
   set('setRevealedWithBg', ts.revealedWithBg);
   set('setActiveWordColor', ts.activeWordColor);
   set('setSingleWordMode', ts.singleWordMode);

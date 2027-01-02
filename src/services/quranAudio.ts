@@ -263,6 +263,7 @@ export async function downloadAyah(reciterId: string, ref: AyahRef): Promise<boo
 let audioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let playToken = 0;
+let finishPending: (() => void) | null = null;
 
 function getAudioEl(): HTMLAudioElement {
   if (!audioEl) audioEl = new Audio();
@@ -271,6 +272,7 @@ function getAudioEl(): HTMLAudioElement {
 
 export function stopAudio(): void {
   playToken++;
+  finishPending?.();
   if (audioEl) {
     audioEl.pause();
     audioEl.removeAttribute('src');
@@ -354,18 +356,22 @@ export async function playAyahSequence(
     } catch {
       failed = true;
     }
+    if (token !== playToken) return result;
     if (!failed) {
       await new Promise<void>(resolve => {
         const onEnd = () => { cleanup(); resolve(); };
         const onErr = () => { failed = true; cleanup(); resolve(); };
         const cleanup = () => {
+          if (finishPending === onEnd) finishPending = null;
           el.removeEventListener('ended', onEnd);
           el.removeEventListener('error', onErr);
         };
+        finishPending = onEnd;
         el.addEventListener('ended', onEnd);
         el.addEventListener('error', onErr);
       });
     }
+    if (token !== playToken) return result;
     if (activeObjectUrl) {
       URL.revokeObjectURL(activeObjectUrl);
       activeObjectUrl = null;

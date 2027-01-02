@@ -19,7 +19,8 @@ import type { HifzPrompt } from '@/utils/tahfeezReviewRecitation';
 import { useSpokenReveal } from '@/hooks/useSpokenReveal';
 import { useRecitationAnswer } from '@/hooks/useRecitationAnswer';
 import { toast } from 'sonner';
-import { AyahRef, previousAyahRef } from '@/utils/pageAyahRefs';
+import { ReviewDisplayContext, ReviewSettingsScreen, initialDisplay, type ReviewDisplay } from './ReviewDisplay';
+import { AyahRef, previousAyahRef, nextAyahRef } from '@/utils/pageAyahRefs';
 
 export type AnswerDisplayMode = 'bottom' | 'tooltip' | 'inline';
 
@@ -49,6 +50,7 @@ interface SRSReviewSessionProps {
   focusMode?: boolean;
   /** Extra settings shown inside the in-session settings drawer. */
   settingsPanel?: React.ReactNode;
+  colorsPanel?: React.ReactNode;
   /** Enables the reveal-method + recitation options (tahfeez review). */
   enableRevealModes?: boolean;
   /** Resolve the ordered passage from this session's active cards only. */
@@ -88,6 +90,7 @@ export function SRSReviewSession({
   headerExtra,
   focusMode = false,
   settingsPanel,
+  colorsPanel,
   enableRevealModes = false,
   getHifzPrompt,
   getCardAyahRef,
@@ -103,6 +106,26 @@ export function SRSReviewSession({
   const markGeneralSessionCompleted = useSessionsStore(s => s.markSessionCompleted);
 
   const updateSessionSettings = useReviewSessionStore(s => s.updateSessionSettings);
+
+  const hifz = !!(enableRevealModes && getHifzPrompt);
+  const readDisplay = useCallback(() => {
+    const saved = sessionId ? useReviewSessionStore.getState().getSessionSettings(sessionId)?.extra?.reviewDisplay : null;
+    return { ...initialDisplay, ...(saved as Partial<ReviewDisplay> | null) };
+  },[sessionId]);
+  const [display, setDisplay] = useState<ReviewDisplay>(readDisplay);
+  React.useLayoutEffect(() => { setDisplay(readDisplay()); }, [readDisplay]);
+  const changeDisplay = (patch: Partial<ReviewDisplay>) => {
+    const next = {...display,...patch};
+    setDisplay(next);
+    if (sessionId) updateSessionSettings(sessionId, {extra:{reviewDisplay:next}});
+  };
+  const audioTicket = useRef(0);
+  const [playingAudio, setPlayingAudio] = useState(false);
+  const stopReviewAudio = useCallback(() => {
+    audioTicket.current++;
+    stopAudio();
+    setPlayingAudio(false);
+  }, []);
 
   const [answerRevealed, setAnswerRevealed] = useState(false);
   const [showManualInterval, setShowManualInterval] = useState(false);
@@ -170,7 +193,7 @@ export function SRSReviewSession({
 
 
   const applyReciter = useCallback((id: string) => {
-    stopAudio();
+    stopReviewAudio();
     setReciterId(id);
     if (sessionId) updateSessionSettings(sessionId, { audioReciter: id });
   }, [sessionId, updateSessionSettings]);
@@ -480,13 +503,18 @@ export function SRSReviewSession({
   const listeningToReview = !!prompt && recitation.isListening && !answerRevealed && !recitation.error;
   const [controlsTap, setControlsTap] = useState(0);
   const showControls = useCallback(() => setControlsTap(n => n + 1), []);
-  const controlsHidden = listeningToReview && !controlsTap && !showSettings && !showIndex;
+  const hideByDefault = hifz && (display.immersive || playingAudio || listeningToReview);
+  const controlsHidden = hideByDefault && !controlsTap && !showSettings && !showIndex;
+  React.useLayoutEffect(() => { setControlsTap(0); }, [promptKey]);
   useEffect(() => {
-    if (!listeningToReview) { setControlsTap(0); return; }
+    if (hifz && recitation.error) toast.error(recitation.error);
+  },[hifz,recitation.error]);
+  useEffect(() => {
+    if (!hideByDefault) { setControlsTap(0); return; }
     if (!controlsTap || showSettings || showIndex) return;
     const timeout = setTimeout(() => setControlsTap(0), 4000);
     return () => clearTimeout(timeout);
-  }, [listeningToReview, controlsTap, showSettings, showIndex, promptKey]);
+  }, [hideByDefault, controlsTap, showSettings, showIndex, promptKey]);
 
   const micBusyRef = useRef(micBusy);
   micBusyRef.current = micBusy;
@@ -540,10 +568,14 @@ export function SRSReviewSession({
     }
     const list = refs.filter(Boolean) as AyahRef[];
     if (list.length === 0) {
-      if (manual) toast.info('لا توجد آية سابقة ضمن هذه السورة');
+      if (manual) toast.info('لا توجد آية مجاورة ضمن النطاق المسموح به');
       return;
     }
+    const ticket = ++audioTicket.current;
+    setControlsTap(0);
+    setPlayingAudio(true);
     void playAyahSequence(reciterId, list).then(res => {
+      if (ticket !== audioTicket.current) return;
       if (manual && res.played === 0 && res.failed > 0) {
         toast.error(
           res.notDownloaded
@@ -551,6 +583,10 @@ export function SRSReviewSession({
             : 'تعذّر تشغيل التلاوة',
         );
       }
+    }).catch(() => {
+      if (ticket === audioTicket.current && manual) toast.error('تعذّر تشغيل التلاوة');
+    }).finally(() => {
+      if (ticket === audioTicket.current) setPlayingAudio(false);
     });
   }, [reciterId]);
 
@@ -561,17 +597,19 @@ export function SRSReviewSession({
 
   const playPrevious = useCallback(() => { if (cardAyahRef) playRefs([prevRef(cardAyahRef)], true); }, [cardAyahRef, playRefs, prevRef]);
   const playCurrent = useCallback(() => { if (passageRefs) playRefs(passageRefs, true); }, [passageRefs, playRefs]);
-
+  const lastRef = passageRefs?.[passageRefs.length-1];
+  const nextRef = lastRef ? nextAyahRef(lastRef,crossSurah) : null;
+  const playNext = () => playRefs([nextRef],true);
   // Auto recitation when a hidden ayah appears — the text stays hidden.
   useEffect(() => {
     if (!enableRevealModes || audioMode === 'none' || !cardAyahRef || !passageRefs) return;
     if (audioMode === 'previous') playRefs([prevRef(cardAyahRef)]);
     else if (audioMode === 'current') playRefs(passageRefs);
     else playRefs([prevRef(cardAyahRef), ...passageRefs]);
-    return () => stopAudio();
+    return () => stopReviewAudio();
   }, [cardAyahRef, passageRefs, audioMode, enableRevealModes, playRefs, prevRef]);
 
-  useEffect(() => () => stopAudio(), [currentEntry?.order]);
+  useEffect(() => () => stopReviewAudio(), [promptKey, stopReviewAudio]);
 
   const sessionPages = useMemo(() => Array.from(new Set(cards.map(c => c.page))), [cards]);
 
@@ -731,9 +769,10 @@ export function SRSReviewSession({
       data-page={card.page} data-verse-index={card.meta?.ayahIndex} data-revealed={answerRevealed}
       data-passage-size={passage.length} data-spoken-words={spoken}
       data-listening={listeningToReview} data-controls-hidden={controlsHidden}
-      onPointerDownCapture={listeningToReview && !controlsHidden ? showControls : undefined}
+      data-playing-audio={playingAudio} data-immersive={hifz && display.immersive}
+      onPointerDownCapture={hideByDefault && !controlsHidden && !showSettings ? showControls : undefined}
       onClick={controlsHidden ? showControls : undefined}
-      onKeyDown={listeningToReview ? event => {
+      onKeyDown={hideByDefault && !showSettings && !showIndex ? event => {
         if (event.key === 'Escape' || (controlsHidden && ['Enter',' '].includes(event.key))) {
           event.preventDefault();
           showControls();
@@ -868,10 +907,13 @@ export function SRSReviewSession({
         <div
           data-review-scroll-container="true"
           tabIndex={controlsHidden ? 0 : undefined}
-          aria-label={controlsHidden ? 'المصحف، المس لإظهار أزرار التسميع' : undefined}
+          aria-label={controlsHidden ? 'المصحف، المس لإظهار الأزرار' : undefined}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
-          onClick={answerRevealed && wordByWord && activeRevealMode === 'wordByWordManual' && !fullyRevealed ? revealNextWord : undefined}
+          onClick={controlsHidden ? undefined :
+            answerRevealed && wordByWord && activeRevealMode === 'wordByWordManual' && !fullyRevealed
+              ? revealNextWord : hideByDefault ? () => setControlsTap(0) : undefined}
         >
+          <ReviewDisplayContext.Provider value={display}>
           {renderCard(card, answerRevealed, answerMode, {
             mode: activeRevealMode,
             prompt,
@@ -879,10 +921,10 @@ export function SRSReviewSession({
             unconfirmed: pendingWord,
             full: answerRevealed && fullyRevealed,
           })}
-
+          </ReviewDisplayContext.Provider>
         </div>
 
-        {controlsHidden ? (
+        {controlsHidden ? (listeningToReview ? (
           <div className="shrink-0 flex gap-2 items-center justify-center px-2 py-2 text-xs font-arabic text-muted-foreground"
             data-testid="listening-hint" style={{paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))'}}>
             <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
@@ -892,7 +934,7 @@ export function SRSReviewSession({
             <bdi dir="ltr" data-testid="recognized-count">{verifiedCount}/{recitation.total}</bdi>
             <span>المس لإظهار الأزرار</span>
           </div>
-        ) : <>
+        ) : null) : <>
         {/* Answer panel (bottom mode) */}
         {answerRevealed && answerMode === 'bottom' && renderAnswer && (
           <div className="border-t border-border bg-accent/30 px-3 py-3 animate-fade-in shrink-0">
@@ -915,8 +957,55 @@ export function SRSReviewSession({
           </div>
         )}
 
-        {/* In-session settings drawer */}
-        {showSettings && (
+        {showSettings && hifz && (
+          <ReviewSettingsScreen value={display} change={changeDisplay}
+            close={() => {setShowSettings(false);setControlsTap(0);}}
+            order={<div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  { value: 'smart' as const, label: 'ذكي (الأقدم)' },
+                  { value: 'mushaf' as const, label: 'ترتيب المصحف' },
+                  { value: 'random' as const, label: 'عشوائي' },
+                ]).map(opt => (
+                  <Button
+                    key={opt.value}
+                    size="sm"
+                    variant={queueOrder === opt.value ? 'default' : 'outline'}
+                    className="text-[11px] h-7 px-2.5 font-arabic"
+                    onClick={() => applyQueueOrder(opt.value)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
+              {queueOrder === 'random' && (
+                <button onClick={() => applyQueueOrder('random')} className="text-[11px] text-primary font-arabic hover:underline">
+                  إعادة الخلط الآن
+                </button>
+              )}
+            </div>}
+            review={settingsPanel}
+            reveal={colorsPanel}
+            audio={<SessionRevealAudioSettings
+                  revealMode={revealMode}
+                  onRevealMode={applyRevealMode}
+                  wordRevealInterval={wordRevealInterval}
+                  onWordRevealInterval={applyWordRevealInterval}
+                  audioMode={audioMode}
+                  onAudioMode={applyAudioMode}
+                  answerMethod={answerMethod}
+                  onAnswerMethod={applyAnswerMethod}
+                  reciterId={reciterId}
+                  onReciterChange={applyReciter}
+                  crossSurah={crossSurah}
+                  onCrossSurah={applyCrossSurah}
+                  sessionPages={sessionPages}
+                />}
+            fonts={<SessionFontSettings sessionType={activeSessionType || 'tahfeez-review'}
+              reviewSessionId={sessionId} fit={display.fit} onManualSize={()=>changeDisplay({fit:false})} />}
+          />
+        )}
+        {showSettings && !hifz && (
           <div className="border-t border-border bg-card/95 px-3 py-3 shrink-0 max-h-[45vh] overflow-y-auto overscroll-contain space-y-3 animate-fade-in" dir="rtl">
             <div className="space-y-1.5">
               <p className="text-xs text-muted-foreground font-arabic">ترتيب المراجعة</p>
@@ -975,7 +1064,7 @@ export function SRSReviewSession({
         )}
 
         {/* Actions — always fixed at bottom */}
-        <div className="border-t border-border bg-card/80 backdrop-blur-sm px-3 py-3 space-y-2 shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 8px)' }}>
+        <div className="border-t border-border bg-card/95 backdrop-blur-sm px-3 py-2 space-y-2 shrink-0 max-h-[74%] overflow-y-auto overscroll-contain" onScroll={hideByDefault ? showControls : undefined} style={{paddingBottom: 'max(8px, env(safe-area-inset-bottom))'}}> 
           {/* Focus mode: top bar with index + exit + counter + actions */}
           {focusMode && !ghareebFocus && (
             <div className="flex items-center justify-between mb-1">
@@ -1026,16 +1115,20 @@ export function SRSReviewSession({
 
           {/* Recitation — fully independent from text reveal */}
           {enableRevealModes && cardAyahRef && (
-            <div className="flex items-center justify-center gap-1.5">
-              <Button size="sm" variant="outline" className="text-[11px] h-7 px-2.5 font-arabic gap-1" onClick={playPrevious}>
+            <div className="grid grid-cols-3 gap-1 font-arabic">
+              <Button size="sm" variant="outline" data-testid="play-previous" disabled={!prevRef(cardAyahRef)} className="text-xs h-auto min-h-10 px-1 whitespace-normal gap-1" onClick={playPrevious}>
                 <Volume2 className="w-3.5 h-3.5" /> سماع الآية السابقة
               </Button>
-              <Button size="sm" variant="outline" className="text-[11px] h-7 px-2.5 font-arabic gap-1" onClick={playCurrent}>
+              <Button size="sm" variant="outline" data-testid="play-current" className="text-xs h-auto min-h-10 px-1 whitespace-normal gap-1" onClick={playCurrent}>
                 <Volume2 className="w-3.5 h-3.5" /> {passage.length > 1 ? 'سماع الآيات' : 'سماع الآية المخفية'}
               </Button>
-              <Button size="sm" variant="ghost" className="text-[11px] h-7 px-2 font-arabic" onClick={() => stopAudio()}>
-                إيقاف
+              <Button size="sm" variant="outline" data-testid="play-next" disabled={!nextRef}
+                className="text-xs h-auto min-h-10 px-1 whitespace-normal gap-1" onClick={playNext}>
+                <Volume2 className="w-3.5 h-3.5" /> سماع الآية اللاحقة
               </Button>
+              {playingAudio && <Button size="sm" data-testid="stop-review-audio" variant="secondary" className="col-span-3 gap-2" onClick={stopReviewAudio}>
+                <Square className="h-4 w-4"/> إيقاف التلاوة
+              </Button>}
             </div>
           )}
 
@@ -1081,7 +1174,7 @@ export function SRSReviewSession({
                       setShowSettings(false);
                       setShowIndex(false);
                       setControlsTap(0);
-                      stopAudio();
+                      stopReviewAudio();
                       void recitation.start();
                     }}
                     variant={recitation.isListening ? 'destructive' : 'default'}
@@ -1101,7 +1194,7 @@ export function SRSReviewSession({
                   </div>
                   {recitation.native && !micBusy && <div className="flex items-center justify-center flex-wrap gap-1">
                     <Button type="button" size="sm" variant="outline" data-testid="android-dictation" className="text-xs gap-1"
-                      onClick={() => { stopAudio(); void recitation.dictate(); }}>
+                      onClick={() => { stopReviewAudio(); void recitation.dictate(); }}>
                       <Mic className="w-4 h-4" /> التسميع بميكروفون النظام
                     </Button>
                     {recitation.permissionDenied && <Button variant="link" size="sm" onClick={recitation.openSettings}>فتح إعدادات الإذن</Button>}

@@ -24,7 +24,11 @@ export function SessionFontSettings({
   sessionType = 'default',
   compact = false,
   reviewSessionId,
+  onManualSize,
+  fit,
 }: {
+  onManualSize?: () => void;
+  fit?: boolean;
   sessionType?: SessionType | 'default';
   compact?: boolean;
   /** When set, font settings are stored under THIS review session only. */
@@ -68,6 +72,11 @@ export function SessionFontSettings({
     void saveSessionFontSettings(sessionType, value);
   };
 
+  const min = onManualSize ? 0.6 : 0.8;
+  const setSize = (value: number) => {
+    onManualSize?.();
+    updateFonts({ quranFontSize: Math.min(3.5,Math.max(min,Number(value.toFixed(2)))) });
+  };
   const selectedLabel = useMemo(() => FONT_OPTIONS.find((f) => f.value === fonts.fontFamily)?.label || fonts.fontFamily, [fonts.fontFamily]);
 
   return (
@@ -91,8 +100,12 @@ export function SessionFontSettings({
       </div>
 
       <div className="space-y-2">
-        <label className="text-xs font-arabic text-muted-foreground">حجم الخط: <span className="text-primary font-bold">{fonts.quranFontSize.toFixed(2)}rem</span></label>
-        <Slider value={[fonts.quranFontSize]} onValueChange={([v]) => updateFonts({ quranFontSize: v })} min={0.8} max={3.5} step={0.05} />
+        <label className="text-xs font-arabic text-muted-foreground">حجم الخط <span className="text-primary font-bold" data-testid="font-size-label">{fit ? 'تلقائي' : Math.round(fonts.quranFontSize*100)+'%'}</span></label>
+        <div className="flex items-center gap-3" dir="ltr">
+          {onManualSize && <button type="button" aria-label="تصغير الخط" data-testid="font-smaller" className="w-11 h-11 rounded-xl border border-border font-bold shrink-0" onClick={()=>setSize(fonts.quranFontSize-0.05)}>−</button>}
+          <Slider value={[fonts.quranFontSize]} onValueChange={([v]) => setSize(v)} min={min} max={3.5} step={0.05} />
+          {onManualSize && <button type="button" aria-label="تكبير الخط" className="w-11 h-11 rounded-xl border border-border font-bold shrink-0" onClick={()=>setSize(fonts.quranFontSize+0.05)}>+</button>}
+        </div>
       </div>
 
       <div className="space-y-2">

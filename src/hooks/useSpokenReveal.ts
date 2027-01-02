@@ -17,7 +17,7 @@ export function useSpokenReveal(identity: string, target: number) {
     }
     if (shown >= target) return;
     const advance = () => {
-      nextAt.current = performance.now() + Math.min(115, Math.max(25, 800 / (target - shown)));
+      nextAt.current = performance.now() + Math.min(50, Math.max(16, 200 / (target - shown)));
       setShown(shown + 1);
     };
     const wait = nextAt.current - performance.now();

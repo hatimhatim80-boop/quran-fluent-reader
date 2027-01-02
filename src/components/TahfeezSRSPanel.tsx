@@ -218,7 +218,7 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
 
   if (sessionMode === 'review') {
     const reviewOverlay = (
-      <div className="fixed inset-0 z-40 overflow-hidden bg-background" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+      <div className="fixed inset-0 z-40 overflow-hidden bg-background" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <SRSReviewSession
           cards={sessionCards}
           sessionId={sessionId}
@@ -227,7 +227,8 @@ export function TahfeezSRSPanel({ currentPage, totalPages, pageData, allPages, o
           onNavigateToPage={onNavigateToPage}
           portalName="التحفيظ"
           focusMode
-          settingsPanel={<TahfeezSessionReviewSettings wordCards={reviewLevel === 'word'} />}
+          settingsPanel={<TahfeezSessionReviewSettings section="hiding" wordCards={reviewLevel === 'word'} />}
+          colorsPanel={<TahfeezSessionReviewSettings section="colors" wordCards={reviewLevel === 'word'} />}
           enableRevealModes
           getHifzPrompt={getHifzPrompt}
           getCardAyahRef={getCardAyahRef}
@@ -315,23 +316,30 @@ function TahfeezReviewCardContent({ state, pageMap }: {
     const scroller = root?.closest<HTMLElement>('[data-review-scroll-container="true"]');
     if (!root || !scroller) return;
     const follow = () => {
+      if (scroller.scrollHeight <= scroller.clientHeight + 1) return;
       const shown = root.querySelectorAll<HTMLElement>('[data-revealed-word], [data-revealed-ayah]');
       const target = root.querySelector<HTMLElement>('[data-blanked="true"]') ??
+        root.querySelector<HTMLElement>('[data-unconfirmed="true"]') ??
         shown[full && revealedWords > 0 ? shown.length - 1 : 0];
       if (!target) return;
       const frame = scroller.getBoundingClientRect();
       const bounds = target.getBoundingClientRect();
       if (bounds.top >= frame.top + 6 && bounds.bottom <= frame.bottom - 10) return;
       const top = scroller.scrollTop + bounds.top - frame.top - frame.height * 0.35;
-      scroller.scrollTo({ top: Math.max(0, top), behavior: revealedWords ? 'smooth' : 'auto' });
+      const paper = target.closest<HTMLElement>('[data-fit-page="true"]');
+      const pageTop = paper && paper.offsetHeight <= scroller.clientHeight + 1
+        ? scroller.scrollTop + paper.getBoundingClientRect().top - frame.top : top;
+      scroller.scrollTo({ top: Math.max(0, pageTop), behavior: revealedWords ? 'smooth' : 'auto' });
     };
     const animation = requestAnimationFrame(follow);
     const settled = setTimeout(follow, 350);
-    return () => { cancelAnimationFrame(animation); clearTimeout(settled); };
+    const observer = new ResizeObserver(follow);
+    observer.observe(scroller);
+    return () => { observer.disconnect(); cancelAnimationFrame(animation); clearTimeout(settled); };
   }, [prompt?.key, full, revealedWords]);
 
   return (
-    <div ref={rootRef} className="min-h-full p-2 pb-4 space-y-3">
+    <div ref={rootRef} className="min-h-full">
       {prompt?.pages.map(part => {
         const page = pageMap.get(part.page);
         if (!page) return null;

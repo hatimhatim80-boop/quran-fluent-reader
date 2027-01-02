@@ -231,7 +231,7 @@ public class NoorSpeechPlugin extends Plugin {
             recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
                 (long) ReviewSpeechPolicy.COMPLETE_PAUSE_MS);
             recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                (long) ReviewSpeechPolicy.COMPLETE_PAUSE_MS);
+                (long) ReviewSpeechPolicy.POSSIBLE_PAUSE_MS);
             recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
                 (long) ReviewSpeechPolicy.MINIMUM_MS);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -246,6 +246,24 @@ public class NoorSpeechPlugin extends Plugin {
             }
         }
         return recognizeIntent;
+    }
+
+    // Refresh only the *next* recognition turn. Don't restart a live mic.
+    @PluginMethod
+    public void updateReviewHints(PluginCall call) {
+        JSArray hints = call.getArray("contextualStrings", null);
+        main.post(() -> {
+            if (running && continuousReview && intent != null && hints != null
+                    && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ArrayList<String> words = new ArrayList<>();
+                for (int i = 0; i < hints.length() && i < 100; ++i) {
+                    String word = hints.optString(i, "").trim();
+                    if (!word.isEmpty()) words.add(word);
+                }
+                intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, words);
+            }
+            call.resolve();
+        });
     }
 
     private void openTurn() {
