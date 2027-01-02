@@ -265,9 +265,11 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
         await plugin.addListener('audioLevel', () => { if (current()) this.markListening(); }),
         await plugin.addListener('listeningState', data => {
           if (!current()) return;
-          if (data?.state === 'restarting') {
-            options.onRecognitionFrame?.({ alternatives:[], isFinal:true });
-            if (options.nextTurnHints && !this.stopRequested) {
+          if (data?.state === 'restarting' || data?.state === 'phraseEnd' || data?.state === 'newPhrase') {
+            // End-of-speech is not yet a new turn: a final can still arrive.
+            // Prepare the next words early, without discarding that cursor.
+            if (data.state !== 'phraseEnd') options.onRecognitionFrame?.({ alternatives:[], isFinal:true });
+            if (options.nextTurnHints && !this.stopRequested && data.state !== 'newPhrase') {
               void plugin.updateReviewHints?.({contextualStrings:options.nextTurnHints()})?.catch(() => {});
             }
             return;
@@ -425,7 +427,7 @@ class WebSpeechProvider implements QuranSpeechRecognitionProvider {
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
       if (this.running && !this.stopRequested) this.openRecognition(language);
-    }, 250);
+    }, this.onFrame ? 75 : 250);
   }
 
   private openRecognition(language: string) {

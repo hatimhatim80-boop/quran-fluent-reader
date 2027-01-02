@@ -18,10 +18,13 @@
  * they are never substituted for a Complex reciter.
  */
 
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { mp3FromBase64 } from './ayahBytes';
 import type { AyahRef } from '@/utils/pageAyahRefs';
 import { VERSE_COUNTS } from '@/utils/pageAssemblyModel';
 import {
   saveAudio,
+  audioSize,
   hasValidAudio,
   localAudioUrl,
   isRevocableUrl,
@@ -229,18 +232,37 @@ export async function missingAyat(reciterId: string, refs: AyahRef[]): Promise<A
 
 // ── Per-ayah download + validation ──────────────────────────────────────────
 
-/** Rejects HTML error pages, empty or truncated files. */
+/** Download one complete recorded ayah. Android's native client is also
+ * usable for CDNs which allow media playback but do not expose CORS headers
+ * to WebView fetch. No range requests, source changes or partial MP3s. */
 async function fetchValidAudio(url: string): Promise<Blob | null> {
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  const type = (res.headers.get('content-type') || '').toLowerCase();
-  if (type.includes('text/') || type.includes('html') || type.includes('json')) return null;
-  const declared = Number(res.headers.get('content-length') || 0);
-  const blob = await res.blob();
+  let blob: Blob;
+  let headers: Headers;
+  if (Capacitor.getPlatform() === 'android') {
+    const response = await CapacitorHttp.get({
+      url, responseType:'arraybuffer', headers:{'Accept-Encoding':'identity'},
+      connectTimeout:8000, readTimeout:16000,
+    });
+    if (response.status !== 200 || typeof response.data !== 'string' || !response.data) return null;
+    headers = new Headers();
+    for (const [k,v] of Object.entries(response.headers ?? {})) {
+      if (/^content-(?:type|length|range|encoding)$/i.test(k)) headers.set(k, String(v));
+    }
+    blob = mp3FromBase64(response.data);
+  } else {
+    const res = await fetch(url);
+    if (res.status !== 200) return null;
+    headers = res.headers;
+    blob = await res.blob();
+  }
+  const type = (headers.get('content-type') || '').toLowerCase();
+  if (/text\/|html|json/.test(type) || headers.has('content-range')) return null;
+  const declared = Number(headers.get('content-length') || 0);
+  const encoding = headers.get('content-encoding')?.toLowerCase();
   if (blob.size < MIN_AUDIO_BYTES) return null;
-  if (declared > 0 && Math.abs(declared - blob.size) > 64) return null;
+  if (declared > 0 && (!encoding || encoding === 'identity') && declared !== blob.size) return null;
   const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
-  const isId3 = head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33; // "ID3"
+  const isId3 = head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33;
   const isMpeg = head[0] === 0xff && (head[1] & 0xe0) === 0xe0;
   if (!isId3 && !isMpeg) return null;
   return blob;
@@ -252,7 +274,8 @@ export async function downloadAyah(reciterId: string, ref: AyahRef): Promise<boo
   try {
     const blob = await fetchValidAudio(src.url);
     if (!blob) return false;
-    return saveAudio(src.key, blob);
+    if (!(await saveAudio(src.key, blob))) return false;
+    return (await audioSize(src.key)) === blob.size;
   } catch {
     return false;
   }
@@ -290,7 +313,7 @@ export function pauseAudio(): void {
 
 /** Resumes the ayah paused by `pauseAudio`. */
 export async function resumeAudio(): Promise<void> {
-  if (!audioEl || !audioEl.paused || !audioEl.src) return;
+  if (!audioEl || audioEl.ended || !audioEl.paused || !audioEl.src) return;
   try {
     await audioEl.play();
   } catch (e) {
@@ -314,6 +337,22 @@ export async function resolvePlayableUrl(
   if (local) return { url: local, local: true };
   if (!src.url) return null; // package reciter, not downloaded yet
   return { url: src.url, local: false };
+}
+
+// Playback uses an immutable snapshot for the duration of a verse. This is
+// temporary. Only an explicit download writes a permanent copy. Keep the
+// existing streaming path for browsers that only permit <audio> on the CDN.
+async function reviewTrack(reciterId: string, ref: AyahRef, token: number) {
+  if (Capacitor.getPlatform() !== 'android') return resolvePlayableUrl(reciterId, ref);
+  const source = resolveSource(reciterId,ref);
+  if (!source) return null;
+  const local = await localAudioUrl(source.key,true);
+  if (local) return {url:local,local:true};
+  if (!source.url || token !== playToken) return null;
+  const blob = await fetchValidAudio(source.url);
+  if (token !== playToken) return null;
+  if (!blob) throw new Error('incomplete ayah recording');
+  return {url: URL.createObjectURL(blob),local:false};
 }
 
 export interface PlayResult {
@@ -342,36 +381,46 @@ export async function playAyahSequence(
     const ref = refs[refIndex];
     if (token !== playToken) return result;
     onAyahStart?.(ref, refIndex);
-    const resolved = await resolvePlayableUrl(reciterId, ref);
-    if (!resolved) { result.failed++; result.notDownloaded = true; continue; }
+    let resolved: Awaited<ReturnType<typeof reviewTrack>>;
+    try {
+      resolved = await reviewTrack(reciterId, ref, token);
+    } catch {
+      if (token !== playToken) return result;
+      result.failed++;
+      continue;
+    }
+    if (!resolved) {
+      if (token !== playToken) return result;
+      result.failed++; result.notDownloaded = true; continue;
+    }
     if (token !== playToken) {
       if (isRevocableUrl(resolved.url)) URL.revokeObjectURL(resolved.url);
       return result;
     }
     if (isRevocableUrl(resolved.url)) activeObjectUrl = resolved.url;
-    el.src = resolved.url;
-    let failed = false;
-    try {
-      await el.play();
-    } catch {
-      failed = true;
-    }
+    // Register the end/cancel handlers before starting. Ignore any late
+    // rejection of a superseded play() and never call play() on buffering.
+    const failed = await new Promise<boolean>(resolve => {
+      let finished = false;
+      const finish = (failure: boolean) => {
+        if (finished) return;
+        finished = true;
+        if (finishPending === onEnd) finishPending = null;
+        el.removeEventListener('ended', onEnd);
+        el.removeEventListener('error', onErr);
+        resolve(failure);
+      };
+      const onEnd = () => finish(false);
+      const onErr = () => finish(true);
+      finishPending = onEnd;
+      el.loop = false;
+      el.src = resolved.url;
+      el.addEventListener('ended', onEnd);
+      el.addEventListener('error', onErr);
+      try { void el.play().catch(onErr); } catch { onErr(); }
+    });
     if (token !== playToken) return result;
-    if (!failed) {
-      await new Promise<void>(resolve => {
-        const onEnd = () => { cleanup(); resolve(); };
-        const onErr = () => { failed = true; cleanup(); resolve(); };
-        const cleanup = () => {
-          if (finishPending === onEnd) finishPending = null;
-          el.removeEventListener('ended', onEnd);
-          el.removeEventListener('error', onErr);
-        };
-        finishPending = onEnd;
-        el.addEventListener('ended', onEnd);
-        el.addEventListener('error', onErr);
-      });
-    }
-    if (token !== playToken) return result;
+    el.removeAttribute('src');
     if (activeObjectUrl) {
       URL.revokeObjectURL(activeObjectUrl);
       activeObjectUrl = null;
@@ -442,9 +491,9 @@ export class AyahDownloadJob {
     if (!reciter) throw new Error(`Unknown reciter: ${reciterId}`);
     if (reciter.kind !== 'perAyah') throw new Error('هذا القارئ يُنزَّل كحزمة رسمية كاملة');
     const ids = refs.map(refId);
-    const merged = previous && previous.packageId === packageId(reciterId)
-      ? Array.from(new Set([...previous.refs, ...ids]))
-      : ids;
+    // Older sessions for the same reciter must never silently expand a
+    // retry to other pages. run() rechecks the actual stored files.
+    const merged = Array.from(new Set(ids));
     this.state = {
       packageId: packageId(reciterId),
       provider: reciter.provider,
@@ -472,7 +521,7 @@ export class AyahDownloadJob {
   resume() { this.paused = false; this.state.status = 'running'; this.emit(true); }
   cancel() { this.cancelled = true; this.paused = false; }
 
-  async run(): Promise<void> {
+  async run(): Promise<DownloadProgress> {
     this.state.status = 'running';
     this.state.failed = [];
     // Trust the device, not the saved list: re-check what is actually stored.
@@ -500,5 +549,9 @@ export class AyahDownloadJob {
     this.state.status = this.state.done.length === this.state.refs.length ? 'complete' : 'paused';
     await savePackageState(this.state);
     this.emit(false);
+    return {
+      total: this.state.refs.length, done: this.state.done.length,
+      failed: this.state.failed.length, running:false, paused:this.paused,
+    };
   }
 }

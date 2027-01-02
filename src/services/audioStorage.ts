@@ -10,6 +10,7 @@
  * can change without touching the review session or the audio provider.
  */
 
+import { mp3FromBase64 } from './ayahBytes';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { openDB, IDBPDatabase } from 'idb';
@@ -116,10 +117,17 @@ export async function hasValidAudio(key: string): Promise<boolean> {
 }
 
 /** A URL playable by an <audio> element, or null when nothing is stored. */
-export async function localAudioUrl(key: string): Promise<string | null> {
+export async function localAudioUrl(key: string, wholeAyah = false): Promise<string | null> {
   try {
     if (isNativeStorage()) {
-      if (!(await hasValidAudio(key))) return null;
+      const expected = await audioSize(key);
+      if (expected < MIN_AUDIO_BYTES) return null;
+      if (wholeAyah && Capacitor.getPlatform() === 'android' && expected <= 8 * 1024 * 1024) {
+        // Avoid byte-range requests back through the WebView's file server.
+        const { data } = await Filesystem.readFile({path:keyToPath(key),directory:Directory.Data});
+        const blob = typeof data === 'string' ? mp3FromBase64(data) : data;
+        return blob.size === expected ? URL.createObjectURL(blob) : null;
+      }
       const { uri } = await Filesystem.getUri({ path: keyToPath(key), directory: Directory.Data });
       return Capacitor.convertFileSrc(uri);
     }
@@ -161,7 +169,8 @@ export async function countAudio(prefix: string, candidateKeys?: string[]): Prom
   try {
     const db = await getDB();
     const keys = (await db.getAllKeys(BLOB_STORE)) as string[];
-    return keys.filter(k => k.startsWith(prefix)).length;
+    const selected = candidateKeys && new Set(candidateKeys);
+    return keys.filter(k => k.startsWith(prefix) && (!selected || selected.has(k))).length;
   } catch {
     return 0;
   }

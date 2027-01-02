@@ -226,6 +226,24 @@ describe('Android microphone bridge with simulated Android callbacks', () => {
     expect(answer.completed).toBe(true);
   });
 
+  it('prepares for the pause in 6:158 while preserving the previous partial and live mic',async()=>{
+    await render('رَبِّكَۗ يَوۡمَ يَأۡتِي بَعۡضُ ءَايَٰتِ رَبِّكَ');
+    await act(async()=>{expect(await answer.start()).toBe(true);});
+    const state=mock.events.get('listeningState')!;
+    const partial=mock.events.get('partialResults')!;
+    await act(async()=>{partial({text:'ربك'});state({state:'phraseEnd'});});
+    expect(answer.position).toBe(1);
+    expect(mock.plugin.updateReviewHints).toHaveBeenCalledWith({contextualStrings:expect.arrayContaining(['يوم يأتي'])});
+    await act(async()=>{state({state:'newPhrase'});partial({text:'يو'});state({state:'restarting'});});
+    expect(answer.position).toBe(1);
+    await act(async()=>{partial({text:'م'});});
+    expect(answer.position).toBe(2);
+    expect(answer.isListening).toBe(true);
+    await act(async()=>{partial({text:'يأتي بعض آيات ربك'});});
+    expect(answer.completed).toBe(true);
+    expect(mock.plugin.start).toHaveBeenCalledOnce();
+  });
+
   it('ignores a delayed result after the expected words change', async () => {
     let finish!: (value: {text: string}) => void;
     mock.plugin.dictate.mockImplementation(() => new Promise(resolve => {finish = resolve;}));

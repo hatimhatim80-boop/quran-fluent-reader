@@ -145,6 +145,24 @@ const closePreferences = async () => {
   await test('close-review-settings').click();
   await test('review-settings-screen').waitFor({state:'hidden'});
 };
+const verifyStableAudio=async()=>{
+  await openPreferences();
+  await test('settings-audio').click();
+  await test('reciter-muaiqly').click();
+  await btn('الآية السابقة').click();
+  await page.waitForFunction(()=>window.lastPlayed===147);
+  const started=await page.evaluate(()=>window.playCount);
+  await test('settings-review').click();
+  await btn('ترتيب المصحف').click();
+  await page.waitForTimeout(500);
+  const after=await page.evaluate(()=>window.playCount);
+  console.log('PASS stable autoplay on queue refresh 4:147 - starts before/after unchanged queue:',started,after);
+  assert.equal(after,started,'Do not start over when the same references resolve again');
+  await test('settings-audio').click();
+  await btn('بدون تشغيل تلقائي').click();
+  await test('reciter-kfgqpc-hudhaify-hafs').click();
+  await closePreferences();
+};
 const audioControls = async () => {
   // Synthetic media elements and separate local entries for 4:147 and 4:150.
   await page.evaluate(async () => {
@@ -155,8 +173,8 @@ const audioControls = async () => {
       req.onsuccess=()=>{
         const db=req.result;
         const tx=db.transaction('files','readwrite');
-        for(const ayah of [147,150]) tx.objectStore('files').put(
-          new Blob([new Uint8Array(4096+ayah)],{type:'audio/mpeg'}), 'kfgqpc:kfgqpc-hudhaify-hafs:hafs:004'+ayah);
+        for(const ayah of [147,150]) for(const key of ['kfgqpc:kfgqpc-hudhaify-hafs','islamicnetwork:muaiqly']) tx.objectStore('files').put(
+          new Blob([new Uint8Array(4096+ayah)],{type:'audio/mpeg'}), key+':hafs:004'+ayah);
         tx.oncomplete=()=>{db.close();resolve();};
         tx.onerror=()=>reject(tx.error);
       };
@@ -196,7 +214,7 @@ try {
   page.on('dialog', d => d.accept());
   await page.addInitScript(() => {
     window.Audio = class extends EventTarget {
-      async play(){window.lastPlayed=(await (await fetch(this.src)).blob()).size-4096;}
+      async play(){window.playCount=(window.playCount||0)+1; window.lastPlayed=(await (await fetch(this.src)).blob()).size-4096;}
       pause(){}
       removeAttribute(){this.src='';}
     };
@@ -243,6 +261,7 @@ try {
   await assertFitted('4:148');
   await snap('00-full-mushaf');
   await audioControls();
+  await verifyStableAudio();
   await assertCard(102, 0);
   await waitWords(0, 28);
   assert.equal(await test('review-live').getAttribute('data-passage-size'), '2');
@@ -517,6 +536,60 @@ try {
     await snap('fit-'+width);
   }
   console.log('PASS page 260 has a visible hamza carrier at 14:37 and fits at all tested sizes');
+
+  // 6:158, two pauses inside one long verse. Measure from delivery of the
+  // simulated partial to actual visible ink; no microphone latency is inferred.
+  await page.setViewportSize({width:360,height:738});
+  await page.goto(base + '/sessions');
+  await btn('تغيير نطاق المراجعة').click();
+  await test('session-title-preview-name').waitFor();
+  await page.getByRole('button',{name:/ص\s*260/}).first().click();
+  await page.getByRole('tab', {name:'الصفحات'}).click();
+  await page.getByPlaceholder('بحث عن صفحة...').fill('150');
+  await page.getByText('الصفحة 150', {exact:true}).first().click();
+  await page.getByTestId('session-title-preview-name').filter({hasText:'150'}).waitFor();
+  if (await confirmPage.isVisible()) await confirmPage.click();
+  await test('tahfeez-session-review-settings').getByText('إخفاء آيات', {exact:true}).click();
+  await test('hide-ayat-1').click();
+  await test('start-review').click();
+  await page.locator('[data-page="150"][data-verse-index="0"]').waitFor();
+  await assertFitted('6:158');
+  await waitWords(0,37);
+  await revealControls();
+  await test('recite-answer').click();
+  await hiddenControls();
+  const afterStop = async (value,position,expected) => {
+    const delay = await page.evaluate(async ({value,position})=>{
+      const t=performance.now();
+      window.testSpeech.onresult({results:[[{transcript:value}]]});
+      while (performance.now()-t<1100) {
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        const el=document.querySelectorAll('[data-revealed-word="true"] [data-review-text]')[position-1];
+        if(el && getComputedStyle(el).visibility==='visible') return [el.textContent,performance.now()-t];
+      }
+      return ['',-1];
+    },{value,position});
+    assert.equal(plain(delay[0]),expected);
+    assert.ok(delay[1]>=0 && delay[1]<650,'waqf to first visible word '+delay.join(' '));
+    console.log('PASS 6:158 first visible match after waqf',expected,Math.round(delay[1]),'ms from callback');
+  };
+  await segment('هل ينظرون إلا أن تأتيهم الملائكة أو يأتي ربك أو يأتي بعض آيات ربك');
+  await waitWords(14,23);
+  await page.evaluate(()=>{window.oldSpeech=window.testSpeech;window.testSpeech.onend();});
+  await page.waitForFunction(()=>window.testSpeech!==window.oldSpeech);
+  await segment('يو');
+  await waitWords(14,23);
+  await afterStop('م',15,'يوم');
+  await transcript('يوم يأتي بعض آيات ربك لا ينفع نفسا إيمانها');
+  await waitWords(23,14);
+  await snap('17-anaam-158');
+  await segment('يوم يأتي بعض آيات ربك لا ينفع نفسا إيمانها لم تكن آمنت من قبل أو كسبت في إيمانها خيرا');
+  await waitWords(33,4);
+  await afterStop('قل',34,'قل');
+  await transcript('قل انتظروا إنا منتظرون');
+  await page.locator('[data-revealed="true"]').waitFor();
+  assert.equal(await page.locator('[data-revealed-ayah="true"]').count(),37);
+  console.log('PASS 6:158 complete 37/37 preserving both stops and a split word');
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) {

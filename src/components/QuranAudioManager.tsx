@@ -9,7 +9,6 @@ import {
   CDN_RECITERS,
   AyahDownloadJob,
   DownloadProgress,
-  DownloadPackageState,
   countLocal,
   clearReciter,
   missingAyat,
@@ -47,7 +46,8 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly
 
   const [cached, setCached] = useState(0);
   const [ayahProgress, setAyahProgress] = useState<DownloadProgress | null>(null);
-  const [ayahSaved, setAyahSaved] = useState<DownloadPackageState | null>(null);
+  const [remaining, setRemaining] = useState(0);
+  const refreshTicket = useRef(0);
   const [pkgProgress, setPkgProgress] = useState<PackageProgress | null>(null);
   const [pkgState, setPkgState] = useState<PackageState | null>(null);
   const [pkgUrl, setPkgUrlInput] = useState('');
@@ -65,17 +65,31 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly
 
   /** Always checks the real files on the device, never a stale counter. */
   const refresh = useCallback(async () => {
+    const ticket = ++refreshTicket.current;
     const refs = await collectRefs();
-    setCached(await countLocal(reciterId, refs));
-    setAyahSaved(await readPackageState(reciterId));
-    const saved = await readPackageDownloadState(`${reciter.provider}-${reciter.id}-${reciter.narration}`);
+    const [count,previous,saved,url] = await Promise.all([
+      countLocal(reciterId,refs), readPackageState(reciterId),
+      readPackageDownloadState(`${reciter.provider}-${reciter.id}-${reciter.narration}`),
+      getPackageUrl(reciterId),
+    ]);
+    if (ticket !== refreshTicket.current) return;
+    setCached(count);
+    const attempted = new Set(previous?.refs || []);
+    const touched = count > 0 || refs.some(r=>attempted.has(r.surah+':'+r.ayah));
+    setRemaining(touched ? Math.max(0,refs.length-count) : 0);
     setPkgState(saved);
-    const url = await getPackageUrl(reciterId);
     setPkgUrlInput(url || saved?.url || '');
   }, [collectRefs, reciterId, reciter]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => () => { ayahJobRef.current?.cancel(); pkgJobRef.current?.cancel(); }, []);
+  useEffect(() => {
+    setRemaining(0); setCached(0); setAyahProgress(null);
+    void refresh();
+    return () => { ++refreshTicket.current; };
+  }, [refresh]);
+  useEffect(() => () => {
+    ayahJobRef.current?.cancel(); ayahJobRef.current = null;
+    pkgJobRef.current?.cancel();
+  }, []);
 
   // ── Official package download ─────────────────────────────────────────────
   const startPackage = useCallback(async () => {
@@ -118,11 +132,16 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly
       const previous = await readPackageState(reciterId);
       const job = new AyahDownloadJob(reciterId, refs, p => setAyahProgress(p), previous);
       ayahJobRef.current = job;
-      await job.run();
-      ayahJobRef.current = null;
+      const result = await job.run();
+      if (ayahJobRef.current !== job) return;
       await refresh();
-      toast.success('انتهى التحميل');
+      if (result.done === result.total) toast.success('اكتمل حفظ تلاوة الجلسة على الجهاز');
+      else toast.warning(`تعذّر حفظ ${result.total-result.done} آية. تحقق من الاتصال واختر «إصلاح الناقص».`);
+    } catch {
+      toast.error('تعذّر حفظ التلاوة. تحقق من الاتصال ومساحة التخزين.');
     } finally {
+      ayahJobRef.current = null;
+      setAyahProgress(null);
       setBusy(false);
     }
   }, [collectRefs, reciterId, refresh]);
@@ -131,11 +150,13 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly
     ? (ayahProgress.done + ayahProgress.failed) / ayahProgress.total * 100 : 0;
   const pkgPct = pkgProgress && pkgProgress.totalBytes > 0
     ? (pkgProgress.downloadedBytes / pkgProgress.totalBytes) * 100 : 0;
-  const remaining = ayahSaved ? Math.max(ayahSaved.refs.length - ayahSaved.done.length, 0) : 0;
+
 
   const reciterButton = (r: typeof reciter) => (
     <Button
       key={r.id}
+      data-testid={'reciter-'+r.id}
+      disabled={busy}
       size="sm"
       variant={reciterId === r.id ? 'default' : 'outline'}
       className="text-[11px] h-7 px-2.5 font-arabic"
@@ -222,7 +243,7 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly
             <Button
               size="sm"
               variant="outline"
-              className="text-[11px] h-7 px-2.5 font-arabic text-destructive"
+              disabled={busy} className="text-[11px] h-7 px-2.5 font-arabic text-destructive"
               onClick={async () => {
                 if (!confirm('حذف تلاوة هذا القارئ من الجهاز؟')) return;
                 await clearReciter(reciterId, await collectRefs());
@@ -238,7 +259,7 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly
         <div className="space-y-1.5">
           {remaining > 0 && !ayahProgress && (
             <p className="text-[11px] text-amber-600">
-              يوجد تنزيل غير مكتمل: متبقٍ {remaining} آية — اضغط «إصلاح الناقص» للمتابعة.
+              متبقٍ {remaining} آية من تلاوة الجلسة. اضغط «إصلاح الناقص» للمتابعة.
             </p>
           )}
           {ayahProgress && (
@@ -272,7 +293,7 @@ export function QuranAudioManager({ pages, reciterId, onReciterChange, timedOnly
             <Button
               size="sm"
               variant="outline"
-              className="text-[11px] h-7 px-2.5 font-arabic text-destructive"
+              disabled={busy} className="text-[11px] h-7 px-2.5 font-arabic text-destructive"
               onClick={async () => {
                 if (!confirm('حذف تلاوة هذا القارئ من الجهاز؟')) return;
                 await clearReciter(reciterId, await collectRefs());

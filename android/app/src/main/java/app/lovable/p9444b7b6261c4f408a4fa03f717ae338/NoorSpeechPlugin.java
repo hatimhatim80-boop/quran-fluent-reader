@@ -267,6 +267,7 @@ public class NoorSpeechPlugin extends Plugin {
     }
 
     private void openTurn() {
+        turns.newPhrase();
         recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
         recognizer.setRecognitionListener(new Turn(generation));
         armWatchdog(ReviewSpeechPolicy.START_TIMEOUT_MS, "CLIENT");
@@ -360,7 +361,11 @@ public class NoorSpeechPlugin extends Plugin {
         lastPartial = text;
         silentTurns = 0;
         turns.receivedText();
-        armWatchdog(ReviewSpeechPolicy.RESULT_TIMEOUT_MS, "SPEECH_TIMEOUT");
+        // A trailing partial after onEndOfSpeech must not extend an
+        // interrupted turn by the normal fourteen-second listening timeout.
+        if (isFinal) turns.newPhrase();
+        final int timeout = isFinal ? ReviewSpeechPolicy.RESULT_TIMEOUT_MS : turns.partialTimeout();
+        armWatchdog(timeout, turns.isEnding() ? "CLIENT" : "SPEECH_TIMEOUT");
         JSObject payload = new JSObject();
         payload.put("text", text);
         JSArray alternatives = new JSArray();
@@ -411,6 +416,8 @@ public class NoorSpeechPlugin extends Plugin {
         }
         @Override public void onBeginningOfSpeech() {
             if (!current()) return;
+            if (continuousReview && turns.isEnding()) emitState("newPhrase");
+            turns.newPhrase();
             armWatchdog(ReviewSpeechPolicy.RESULT_TIMEOUT_MS, "CLIENT");
             emitState("speaking");
         }
@@ -424,7 +431,11 @@ public class NoorSpeechPlugin extends Plugin {
 
         @Override public void onBufferReceived(byte[] buffer) { }
         @Override public void onEndOfSpeech() {
-            if (current()) armWatchdog(ReviewSpeechPolicy.END_TIMEOUT_MS, "CLIENT");
+            if (!current() || !continuousReview || !running || turns.isEnding()) return;
+            // Prepare hints while the current listener can still return a
+            // final result. Do not stop or recreate a live segmented session.
+            armWatchdog(turns.speechEnded(), "CLIENT");
+            emitState("phraseEnd");
         }
 
         @Override public void onError(int code) {

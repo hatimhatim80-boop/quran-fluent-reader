@@ -5,6 +5,12 @@ export function reviewGlyphs(token: string): string {
   return token.replace(/\u200d(?=[\u0654\u0655\u06e7\u06e8])/gu, '\u0640');
 }
 
+// Only a sign at the end of a word is a possible speech boundary. A small
+// high seen inside e.g. وَيَبۡصُۜطُ is not a pause.
+export function endsAtWaqf(word: string | undefined): boolean {
+  return !!word && /[ۖۗۘۙۚۛۜ][\p{M}]*$/u.test(word);
+}
+
 // Common Arabic dictation forms for Android hints, never used to award a
 // correct word. Comparisons are still made against the original mushaf.
 export function dictationHint(token: string): string {

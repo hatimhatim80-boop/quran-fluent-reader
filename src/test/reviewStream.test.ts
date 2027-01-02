@@ -1,4 +1,4 @@
-import { reviewGlyphs, dictationHint } from '@/utils/reviewText';
+import { reviewGlyphs, dictationHint, endsAtWaqf } from '@/utils/reviewText';
 import { normalizeArabic } from '@/utils/recitation/quranHelpers';
 import { previousAyahRef, nextAyahRef } from '@/utils/pageAyahRefs';
 import { readFileSync } from 'node:fs';
@@ -131,4 +131,50 @@ describe('Hafs joiners and adjacent audio', () => {
     expect(nextAyahRef({surah:1,ayah:7},true)).toEqual({surah:2,ayah:1});
     expect(nextAyahRef({surah:114,ayah:6},true)).toBeNull();
   });
+});
+
+describe('Waqf and short recognition turns',()=>{
+  const pages=parseMushafText(readFileSync('public/data/mushaf.txt','utf8'));
+  const words=tokenizeReviewPage(pages[149].text,150).ayahGroups[0].map(t=>t.text);
+  const a='هل ينظرون إلا أن تأتيهم الملائكة أو يأتي ربك أو يأتي بعض آيات ربك';
+  const b='يوم يأتي بعض آيات ربك لا ينفع نفسا إيمانها لم تكن آمنت من قبل أو كسبت في إيمانها خيرا';
+  const c='قل انتظروا إنا منتظرون';
+  it('resumes 6:158 on the first partial after each stop without guessing',()=>{
+    const s=new ReviewStream(words);
+    expect(words.length).toBe(37);
+    expect(s.hints()).toEqual(expect.arrayContaining(['يوم يأتي بعض','قل انتظروا إنا']));
+    const push=(text:string,final=false)=>s.accept({alternatives:[text],isFinal:final});
+    expect(push(a,true)).toBe(14);
+    expect(push('يوم')).toBe(15);
+    expect(push('يوم يأتي بعض آيات ربك لا ينفع نفسا إيمانها')).toBe(23);
+    expect(push(b,true)).toBe(33);
+    expect(push('خطأ')).toBe(33);
+    expect(push('قل')).toBe(34);
+    expect(push(c,true)).toBe(37);
+  });
+  it('accepts only exact splits, preserving neither stale fragments nor unrelated runs',()=>{
+    expect(positions(words.join(' '),[a,'يو','م يأتي'])).toEqual([14,14,16]);
+    expect(positions(words.join(' '),[a,'يو','كتاب','م يأتي'])).toEqual([14,14,14,14]);
+    expect(positions('ربكۗ يوم يأتي',['ربك','يو','م يأتي'],[1,2,2])).toEqual([1,1,1]);
+    expect(endsAtWaqf('وَيَبۡصُۜطُ')).toBe(false);
+    expect(endsAtWaqf('رَبِّكَۗ')).toBe(true);
+  });
+  it('recognizes the first resumed word exactly once at every in-verse stop',()=>{
+    let cases=0;
+    for (const page of pages) for (const group of tokenizeReviewPage(page.text,page.pageNumber).ayahGroups) {
+      const w=group.map(t=>t.text);
+      for(let i=0;i<w.length-1;i++) {
+        if(!endsAtWaqf(w[i])) continue;
+        const s=new ReviewStream(w);
+        const first=w.slice(0,i+1).map(normalizeArabic).join(' ');
+        const after=normalizeArabic(w[i+1]);
+        const before=s.accept({alternatives:[first],isFinal:true});
+        s.accept({alternatives:[],isFinal:true});
+        const advanced=s.accept({alternatives:[first+' '+after],isFinal:false});
+        if(before!==i+1 || advanced!==i+2) throw Error('waqf on page '+page.pageNumber+' '+w[i]);
+        cases++;
+      }
+    }
+    expect(cases).toBe(4274);
+  },30000);
 });

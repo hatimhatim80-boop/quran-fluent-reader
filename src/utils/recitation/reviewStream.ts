@@ -2,7 +2,7 @@ import { WordByWordEngine } from './word-by-word-engine';
 import { RecitationTranscriptCursor, type AlignWord } from './recitation-align';
 import { muqattaatContextualStrings, getMuqattaatAlias } from './muqattaat';
 import { normalizeArabic } from './quranHelpers';
-import { dictationHint } from '../reviewText';
+import { dictationHint, endsAtWaqf } from '../reviewText';
 
 export interface RecognitionFrame {
   alternatives: string[];
@@ -22,6 +22,9 @@ export class ReviewStream {
   unconfirmed: number | null = null;
   private openingAt = -1;
   private openingTail: string[] = [];
+  private pausePrefix = '';
+  private pauseSpelling = '';
+  private fragment = '';
 
   constructor(words: string[], runs?: number[]) {
     this.words = words;
@@ -31,6 +34,9 @@ export class ReviewStream {
 
   beginTurn() {
     this.cursor.reset();
+    this.pausePrefix = '';
+    this.pauseSpelling = '';
+    this.fragment = '';
     this.openingTail = [];
     this.openingAt = -1;
     this.lastHeard = '';
@@ -45,6 +51,17 @@ export class ReviewStream {
     // Bias Android towards short spoken phrases as well as isolated words.
     // Never join across an ayah or across unrelated hidden word positions.
     const phrases: string[] = [];
+    // A long ayah can contain several pauses before the next mic restart.
+    // Include the words just after them even beyond the first 16 tokens.
+    for (let i=1; i<raw.length && phrases.length<12; ++i) {
+      if (!endsAtWaqf(raw[i-1]) || this.flat[start+i-1].a !== this.flat[start+i].a) continue;
+      phrases.push(usual[i]);
+      for (const n of [2,3]) {
+        if (this.flat[start+i+n-1]?.a === this.flat[start+i].a) {
+          phrases.push(usual.slice(i,i+n).join(' '));
+        }
+      }
+    }
     for (let i=0; i<raw.length && phrases.length<20; i++) {
       if (i && this.flat[start+i].a === this.flat[start+i-1].a) continue;
       for (const n of [2,3]) {
@@ -129,6 +146,40 @@ export class ReviewStream {
     }
   }
 
+  private afterPause(at: number) {
+    return at > 0 && at < this.words.length && this.flat[at-1].a === this.flat[at].a &&
+      endsAtWaqf(this.words[at-1]);
+  }
+
+  // At a waqf Android can close a turn during the very first word back.
+  // Remember only a strict prefix of that specific word. An unrelated
+  // hypothesis, a stop or movement to another word invalidates the prefix.
+  private rememberPause(before: number) {
+    const at = this.position;
+    if (at !== before) {
+      this.fragment = '';
+      this.pausePrefix = '';
+      this.pauseSpelling = '';
+    }
+    if (!this.afterPause(at)) return;
+    const tokens = normalizeArabic(this.lastHeard).split(' ');
+    const last = tokens.at(-1) || '';
+    const expected = normalizeArabic(this.words[at]);
+    const spelling = normalizeArabic(dictationHint(this.words[at]));
+    const tail = (last.length < expected.length && expected.startsWith(last)) ||
+      (last.length < spelling.length && spelling.startsWith(last));
+    const previous = normalizeArabic(this.words[at-1]);
+    const written = normalizeArabic(dictationHint(this.words[at-1]));
+    const followsMark = tokens.length > 1 && (tokens.at(-2) === previous || tokens.at(-2) === written);
+    this.fragment = tail && (at === before || followsMark) ? last : '';
+    if (at !== before && (last === previous || last === written) && tokens.length >= 2) {
+      this.pausePrefix = tokens.join(' ');
+      if (previous !== written) {
+        this.pauseSpelling = [...tokens.slice(0,-1),last === written ? previous : written].join(' ');
+      }
+    }
+  }
+
   accept({alternatives, isFinal}: RecognitionFrame) {
     // At a silent Android turn boundary forget only the transcript cursor.
     // The verified word position and an unfinished letter-name cluster survive.
@@ -150,6 +201,7 @@ export class ReviewStream {
         return carry + part === 'قالا' ? ['قالا', ...rest].join(' ') : value;
       });
     }
+    const atPause = this.afterPause(before);
     const pending = this.unconfirmed;
     let selected: RecitationTranscriptCursor | undefined;
     // Consider a whole hypothesis at a time. Never splice pieces of different
@@ -160,8 +212,34 @@ export class ReviewStream {
       cursor.consumedTokens = this.cursor.consumedTokens;
       cursor.lastTranscript = this.cursor.lastTranscript;
       cursor.muqCarry = [...this.cursor.muqCarry];
+      let input = transcript;
+      if (atPause) {
+        const value = normalizeArabic(transcript);
+        const [head,...rest] = value.split(' ');
+        const expected = normalizeArabic(this.words[before]);
+        const joined = this.fragment + head;
+        if (this.fragment && head && (joined === expected ||
+            joined === normalizeArabic(dictationHint(this.words[before])))) {
+          input = [joined,...rest].join(' ');
+        }
+        // Some recognizers roll over without an end event and send just one
+        // new word, occasionally the same word that began the old phrase.
+        if (!rest.length && head === expected && cursor.consumedTokens > 1 &&
+            cursor.lastTranscript.startsWith(head + ' ')) {
+          cursor.reset();
+        } else if (this.pausePrefix) {
+          // A cumulative final may instead replay the entire old phrase.
+          // Consume its verified prefix once, including repeated phrases.
+          const prefix = [this.pausePrefix,this.pauseSpelling].find(p => p &&
+            (value === p || value.startsWith(p+' ')));
+          if (prefix) {
+            cursor.lastTranscript = prefix;
+            cursor.consumedTokens = prefix.split(' ').length;
+          }
+        }
+      }
       const engine = new WordByWordEngine(this.words, before);
-      cursor.feed(engine, this.flat, this.indices, [{transcript}], isFinal);
+      cursor.feed(engine, this.flat, this.indices, [{transcript:input}], isFinal);
       const next = engine.getState().pos;
       if (!selected || next > this.position) {
         this.position = next;
@@ -182,6 +260,7 @@ export class ReviewStream {
       if (verified) this.unconfirmed = null;
     }
     if (this.unconfirmed === null) this.checkOpening(alternatives, isFinal);
+    if (selected) this.rememberPause(before);
     return this.position;
   }
 }

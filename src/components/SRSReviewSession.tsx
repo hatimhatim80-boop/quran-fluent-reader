@@ -120,9 +120,11 @@ export function SRSReviewSession({
     if (sessionId) updateSessionSettings(sessionId, {extra:{reviewDisplay:next}});
   };
   const audioTicket = useRef(0);
+  const playingRequest = useRef<string | null>(null);
   const [playingAudio, setPlayingAudio] = useState(false);
   const stopReviewAudio = useCallback(() => {
     audioTicket.current++;
+    playingRequest.current = null;
     stopAudio();
     setPlayingAudio(false);
   }, []);
@@ -482,7 +484,7 @@ export function SRSReviewSession({
     cardKey: promptKey,
     enabled: enableRevealModes && recitationAllowed && !answerRevealed,
   });
-  const spoken = useSpokenReveal(promptKey, recitationAllowed ? recitation.position : 0);
+  const spoken = useSpokenReveal(promptKey, recitationAllowed ? recitation.position : 0, recitationWords);
   const pendingWord = !answerRevealed && recitationAllowed && recitation.unconfirmed != null &&
     recitation.unconfirmed < spoken ? recitation.unconfirmed : null;
   const needsRepeat = pendingWord !== null && spoken === recitation.total;
@@ -555,7 +557,19 @@ export function SRSReviewSession({
     let cancelled = false;
     if (!getCardAyahRef || !passage.length) return;
     Promise.all(passage.map(item => getCardAyahRef(item))).then(refs => {
-      if (!cancelled && refs.every(Boolean)) setResolvedPassage({ key: promptKey, refs: refs as AyahRef[] });
+      if (cancelled) return;
+      if (!refs.every(Boolean)) { setResolvedPassage(null); return; }
+      // A due card joining the queue can rebuild the prompt. React compares
+      // arrays by identity, so preserve the current references if no ayah
+      // changed: the autoplay effect must not rewind the active MP3.
+      const next = refs as AyahRef[];
+      setResolvedPassage(previous => {
+        if (previous?.key === promptKey && previous.refs.length === next.length &&
+          previous.refs.every((r,i) => r.surah === next[i].surah && r.ayah === next[i].ayah)) {
+          return previous;
+        }
+        return {key:promptKey, refs:next};
+      });
     }).catch(() => { if (!cancelled) setResolvedPassage(null); });
     return () => { cancelled = true; };
   }, [passage, promptKey, getCardAyahRef]);
@@ -571,8 +585,11 @@ export function SRSReviewSession({
       if (manual) toast.info('لا توجد آية مجاورة ضمن النطاق المسموح به');
       return;
     }
-    const ticket = ++audioTicket.current;
+    const request = reciterId + '/' + list.map(r => r.surah + ':' + r.ayah).join(',');
     setControlsTap(0);
+    if (playingRequest.current === request) return;
+    playingRequest.current = request;
+    const ticket = ++audioTicket.current;
     setPlayingAudio(true);
     void playAyahSequence(reciterId, list).then(res => {
       if (ticket !== audioTicket.current) return;
@@ -586,7 +603,10 @@ export function SRSReviewSession({
     }).catch(() => {
       if (ticket === audioTicket.current && manual) toast.error('تعذّر تشغيل التلاوة');
     }).finally(() => {
-      if (ticket === audioTicket.current) setPlayingAudio(false);
+      if (ticket === audioTicket.current) {
+        playingRequest.current = null;
+        setPlayingAudio(false);
+      }
     });
   }, [reciterId]);
 
@@ -607,7 +627,7 @@ export function SRSReviewSession({
     else if (audioMode === 'current') playRefs(passageRefs);
     else playRefs([prevRef(cardAyahRef), ...passageRefs]);
     return () => stopReviewAudio();
-  }, [cardAyahRef, passageRefs, audioMode, enableRevealModes, playRefs, prevRef]);
+  }, [cardAyahRef, passageRefs, audioMode, enableRevealModes, playRefs, prevRef, stopReviewAudio]);
 
   useEffect(() => () => stopReviewAudio(), [promptKey, stopReviewAudio]);
 

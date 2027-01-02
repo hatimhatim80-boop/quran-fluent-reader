@@ -2,18 +2,34 @@ package app.lovable.p9444b7b6261c4f408a4fa03f717ae338;
 
 /** Turn-level retry policy for an explicitly active review. */
 final class ReviewSpeechPolicy {
-    static final int COMPLETE_PAUSE_MS = 1800;
-    static final int POSSIBLE_PAUSE_MS = 1050;
-    static final int MINIMUM_MS = 1500;
-    static final int NEXT_TURN_MS = 65;
+    static final int COMPLETE_PAUSE_MS = 950;
+    static final int POSSIBLE_PAUSE_MS = 550;
+    static final int MINIMUM_MS = 550;
+    static final int NEXT_TURN_MS = 40;
     static final int START_TIMEOUT_MS = 8000;
     static final int RESULT_TIMEOUT_MS = 14000;
-    static final int END_TIMEOUT_MS = 4500;
+    // Once an interim result is on screen there is no reason to wait 4.5s
+    // for a missing final. Allow extra time for final-only recognizers.
+    static final int END_TIMEOUT_MS = 900;
+    static final int EMPTY_END_TIMEOUT_MS = 2100;
+    private boolean ended;
+    private boolean partial;
+
+    void newPhrase() { ended = false; partial = false; }
+    boolean isEnding() { return ended; }
+    int speechEnded() {
+        ended = true;
+        return partial ? END_TIMEOUT_MS : EMPTY_END_TIMEOUT_MS;
+    }
+    int partialTimeout() {
+        partial = true;
+        return ended ? END_TIMEOUT_MS : RESULT_TIMEOUT_MS;
+    }
     private int failures;
     private int quietTurns;
     private boolean active;
 
-    void start() { active = true; receivedText(); }
+    void start() { active = true; newPhrase(); receivedText(); }
     void stop() { active = false; }
     void receivedText() { failures = 0; quietTurns = 0; }
 

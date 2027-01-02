@@ -20,6 +20,25 @@ public class ReviewSpeechPolicyTest {
         assertEquals(-1, policy.retryDelay("NETWORK"));
     }
 
+    @Test public void latePartialAfterWaqfCannotRestoreTheLongListeningWatchdog() {
+        ReviewSpeechPolicy p = new ReviewSpeechPolicy();
+        p.start();
+        assertTrue(ReviewSpeechPolicy.COMPLETE_PAUSE_MS < 1100);
+        assertEquals(ReviewSpeechPolicy.RESULT_TIMEOUT_MS,p.partialTimeout());
+        assertTrue(p.speechEnded() <= 1000);
+        assertTrue(p.isEnding());
+        assertEquals(ReviewSpeechPolicy.END_TIMEOUT_MS,p.partialTimeout());
+        p.newPhrase();
+        assertFalse(p.isEnding());
+        assertEquals(ReviewSpeechPolicy.EMPTY_END_TIMEOUT_MS,p.speechEnded());
+        assertTrue(ReviewSpeechPolicy.EMPTY_END_TIMEOUT_MS > ReviewSpeechPolicy.END_TIMEOUT_MS);
+        assertEquals(ReviewSpeechPolicy.END_TIMEOUT_MS,p.partialTimeout());
+        p.newPhrase();
+        assertEquals(ReviewSpeechPolicy.RESULT_TIMEOUT_MS,p.partialTimeout());
+        p.stop();
+        assertEquals(-1,p.retryDelay("CLIENT"));
+    }
+
     @Test public void transientFailuresBackOffButPermissionsAreNeverRetried() {
         ReviewSpeechPolicy policy = new ReviewSpeechPolicy();
         policy.start();
