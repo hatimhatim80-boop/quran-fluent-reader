@@ -82,6 +82,7 @@ describe('useRecitationAnswer with hidden words', () => {
     });
     expect(speech.start).toHaveBeenCalledWith('ar-SA', {
       contextualStrings: expect.arrayContaining(words),
+      nextTurnHints: expect.any(Function),
       onRecognitionFrame: expect.any(Function),
     });
 
