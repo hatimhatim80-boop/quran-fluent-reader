@@ -3,6 +3,7 @@ import { RecitationTranscriptCursor, type AlignWord } from './recitation-align';
 import { muqattaatContextualStrings, getMuqattaatAlias } from './muqattaat';
 import { normalizeArabic } from './quranHelpers';
 import { dictationHint, endsAtWaqf } from '../reviewText';
+import { clippedLead, exactSpellings, joinedForms, matchConnected } from './connectedSpeech';
 
 export interface RecognitionFrame {
   alternatives: string[];
@@ -26,6 +27,8 @@ export class ReviewStream {
   private pauseSpelling = '';
   private blockWidth = 0;
   private fragment = '';
+  private followingOnly = -1;
+  private repeatingLead = false;
 
   constructor(words: string[], runs?: number[]) {
     this.words = words;
@@ -35,6 +38,8 @@ export class ReviewStream {
 
   beginTurn() {
     this.cursor.reset();
+    this.repeatingLead = false;
+    this.followingOnly = -1;
     this.blockWidth = 0;
     this.pausePrefix = '';
     this.pauseSpelling = '';
@@ -53,16 +58,22 @@ export class ReviewStream {
     // Bias Android towards short spoken phrases as well as isolated words.
     // Never join across an ayah or across unrelated hidden word positions.
     const phrases: string[] = [];
-    // A long ayah can contain several pauses before the next mic restart.
-    // Include the words just after them even beyond the first 16 tokens.
-    for (let i=1; i<raw.length && phrases.length<12; ++i) {
-      if (!endsAtWaqf(raw[i-1]) || this.flat[start+i-1].a !== this.flat[start+i].a) continue;
-      phrases.push(usual[i]);
-      for (const n of [2,3]) {
+    // The immediate continuation comes first, especially when two stops
+    // start with the same particle ("وإن ... وإن ..." in 6:121).
+    const suggest = (i: number) => {
+      if (!usual[i]) return;
+      for (const n of [2,3,1]) {
         if (this.flat[start+i+n-1]?.a === this.flat[start+i].a) {
           phrases.push(usual.slice(i,i+n).join(' '));
         }
       }
+    };
+    suggest(0);
+    // A long ayah can contain several pauses before the next mic restart.
+    // Include the words just after them even beyond the first 16 tokens.
+    for (let i=1; i<raw.length && phrases.length<12; ++i) {
+      if (!endsAtWaqf(raw[i-1]) || this.flat[start+i-1].a !== this.flat[start+i].a) continue;
+      suggest(i);
     }
     for (let i=0; i<raw.length && phrases.length<20; i++) {
       if (i && this.flat[start+i].a === this.flat[start+i-1].a) continue;
@@ -77,7 +88,11 @@ export class ReviewStream {
     for (let i=0; i<Math.min(16,raw.length-1); i++) {
       if (this.flat[start+i].a === this.flat[start+i+1].a) phrases.push(usual.slice(i,i+2).join(' '));
     }
-    const correction = this.unconfirmed === null ? [] : [dictationHint(this.words[this.unconfirmed])];
+    const correction = this.unconfirmed === null ? [] :
+      [dictationHint(this.words[this.unconfirmed])];
+    if (this.unconfirmed !== null && this.afterPause(this.unconfirmed)) {
+      correction.unshift(this.words.slice(this.unconfirmed,this.unconfirmed+2).map(dictationHint).join(' '));
+    }
     return Array.from(new Set([...correction, ...phrases, ...names, ...usual, ...normalized, ...raw].filter(Boolean))).slice(0,100);
   }
 
@@ -153,28 +168,115 @@ export class ReviewStream {
       endsAtWaqf(this.words[at-1]);
   }
 
-  // At a waqf Android can close a turn during the very first word back.
-  // Remember only a strict prefix of that specific word. An unrelated
-  // hypothesis, a stop or movement to another word invalidates the prefix.
-  private rememberPause(before: number) {
+  // If the device missed the WHOLE short opener, never award it from
+  // context. Keep it masked, preserve two exact following words and let
+  // the student confirm by reciting the phrase naturally, not in isolation.
+  private checkDroppedLead(before: number, alternatives: string[], isFinal: boolean) {
+    const at = this.afterPause(before) ? before : this.position;
+    const carried = this.followingOnly === at;
+    this.followingOnly = -1;
+    // A long result may have skipped the opener and matched its later
+    // occurrence instead (the second وإن in 6:121). Only reconsider a
+    // single advance, on the selected hypothesis with exact anchors.
+    const possibleRepeat = at === before && this.position === at+1;
+    if (!this.afterPause(at) || (this.position !== at && !possibleRepeat) || this.flat[at+2]?.a !== this.flat[at].a ||
+        normalizeArabic(this.words[at]).length > 4 || endsAtWaqf(this.words[at]) ||
+        endsAtWaqf(this.words[at+1])) return;
+    const second = exactSpellings(this.words[at+1]);
+    const third = exactSpellings(this.words[at+2]);
+    if (second[0].length < 4 || third[0].length < 3) return;
+    const prior = exactSpellings(this.words[at-1]);
+    const after = [...second,...joinedForms(this.words[at+1])];
+    // Do not mistake a repeated clause just before the pause for a new
+    // pair just after it (2:217, 6:158, 13:28, etc.).
+    for (let j=at-2; j>=Math.max(0,at-8) && this.flat[j].a===this.flat[at].a; --j) {
+      if (second.includes(normalizeArabic(this.words[j])) &&
+          third.includes(normalizeArabic(this.words[j+1]))) return;
+    }
+    for (const transcript of alternatives.slice(0,5)) {
+      const phrase = normalizeArabic(transcript);
+      const tokens = phrase.split(' ');
+      if (possibleRepeat && (transcript !== this.lastHeard || !after.includes(tokens[0]) ||
+          !tokens.slice(2).includes(normalizeArabic(this.words[at])))) continue;
+      // Accept an isolated new phrase or a cumulative transcript that
+      // actually ends its previous segment on the printed stop.
+      let begin = 0;
+      if (at !== before || (!after.includes(tokens[0]) && !(carried && third.includes(tokens[0])))) {
+        const stop = tokens.findIndex((w,i)=>prior.includes(w) && after.includes(tokens[i+1]));
+        if (stop < 0) continue;
+        begin = stop+1;
+      }
+      let consumed = begin;
+      if (after.includes(tokens[begin])) {
+        if (tokens.length === begin+1 && this.position === at) this.followingOnly = at;
+        consumed++;
+      } else if (!carried) continue;
+      if (!third.includes(tokens[consumed])) continue;
+      consumed++;
+      const cursor = new RecitationTranscriptCursor();
+      const engine = new WordByWordEngine(this.words,at+3);
+      if (consumed < tokens.length) {
+        cursor.feed(engine,this.flat,this.indices,[{transcript:tokens.slice(consumed).join(' ')}],isFinal);
+      }
+      if (!isFinal) {
+        cursor.lastTranscript = phrase;
+        cursor.consumedTokens += consumed;
+      }
+      this.cursor = cursor;
+      this.unconfirmed = at;
+      this.position = engine.getState().pos;
+      this.lastHeard = transcript;
+      this.followingOnly = -1;
+      this.blockWidth = 0;
+      this.fragment = '';
+      return;
+    }
+  }
+
+  private confirmsPhrase(index: number, input: string) {
+    const lead = exactSpellings(this.words[index]);
+    const next = this.words[index+1];
+    const following = [...exactSpellings(next), ...joinedForms(next)];
+    const parts = normalizeArabic(input).split(' ');
+    const previous = exactSpellings(this.words[index-1]);
+    return parts.some((word,i)=>{
+      if (i && !previous.includes(parts[i-1])) return false;
+      return lead.some(first=> (word === first && following.includes(parts[i+1])) ||
+        following.some(after => word === first+after));
+    });
+  }
+
+  private linkedAt(at: number) {
+    return at > 0 && at < this.words.length && this.flat[at-1].a === this.flat[at].a &&
+      this.words[at].startsWith('ٱ') && !endsAtWaqf(this.words[at-1]);
+  }
+
+  private fragments(at: number) {
+    const word = this.words[at];
+    return this.linkedAt(at) ? [...exactSpellings(word),...joinedForms(word)] : exactSpellings(word);
+  }
+
+  // A turn may split the first word AFTER a stop or the word linked to it.
+  // Only keep a prefix of that particular word. A clipped conjunction
+  // still needs an independent strong match on its right.
+  private rememberPause(before: number, selectedInput: string) {
     const at = this.position;
     if (at !== before) {
       this.fragment = '';
       this.pausePrefix = '';
       this.pauseSpelling = '';
     }
-    if (!this.afterPause(at)) return;
-    const tokens = normalizeArabic(this.lastHeard).split(' ');
+    const atPause = this.afterPause(at);
+    if (!atPause && !this.linkedAt(at)) return;
+    const tokens = normalizeArabic(selectedInput).split(' ');
     const last = tokens.at(-1) || '';
-    const expected = normalizeArabic(this.words[at]);
-    const spelling = normalizeArabic(dictationHint(this.words[at]));
-    const tail = (last.length < expected.length && expected.startsWith(last)) ||
-      (last.length < spelling.length && spelling.startsWith(last));
+    const tail = last && (this.fragments(at).some(form=>last.length<form.length && form.startsWith(last)) ||
+      (atPause && clippedLead(this.words[at],last)));
     const previous = normalizeArabic(this.words[at-1]);
     const written = normalizeArabic(dictationHint(this.words[at-1]));
     const followsMark = tokens.length > 1 && (tokens.at(-2) === previous || tokens.at(-2) === written);
     this.fragment = tail && (at === before || followsMark) ? last : '';
-    if (at !== before && (last === previous || last === written) && tokens.length >= 2) {
+    if (atPause && at !== before && (last === previous || last === written) && tokens.length >= 2) {
       this.pausePrefix = tokens.join(' ');
       if (previous !== written) {
         this.pauseSpelling = [...tokens.slice(0,-1),last === written ? previous : written].join(' ');
@@ -207,6 +309,7 @@ export class ReviewStream {
     const atPause = this.afterPause(before);
     const pending = this.unconfirmed;
     let selected: RecitationTranscriptCursor | undefined;
+    let selectedInput = '';
     // Consider a whole hypothesis at a time. Never splice pieces of different
     // alternatives together or count one recognition event more than once.
     for (const transcript of alternatives.slice(0,5)) {
@@ -216,15 +319,23 @@ export class ReviewStream {
       cursor.lastTranscript = this.cursor.lastTranscript;
       cursor.muqCarry = [...this.cursor.muqCarry];
       let input = transcript;
+      if (this.fragment && (atPause || this.linkedAt(before))) {
+        const [head,...rest] = normalizeArabic(transcript).split(' ');
+        const joined = this.fragment + head;
+        const word = this.words[before];
+        const nextWord = this.flat[before+1]?.a === this.flat[before].a ? this.words[before+1] : undefined;
+        if (head && (this.fragments(before).some(form=>form.startsWith(joined)) ||
+            matchConnected(this.words[before-1],word,nextWord,joined,undefined)?.[0] === 2)) {
+          input = [joined,...rest].join(' ');
+        } else if (head && atPause && clippedLead(word,this.fragment) &&
+            matchConnected(this.words[before-1],word,nextWord,this.fragment,head)?.[0] === 2) {
+          input = [this.fragment,head,...rest].join(' ');
+        }
+      }
       if (atPause) {
-        const value = normalizeArabic(transcript);
+        const value = normalizeArabic(input);
         const [head,...rest] = value.split(' ');
         const expected = normalizeArabic(this.words[before]);
-        const joined = this.fragment + head;
-        if (this.fragment && head && (joined === expected ||
-            joined === normalizeArabic(dictationHint(this.words[before])))) {
-          input = [joined,...rest].join(' ');
-        }
         // Some recognizers roll over without an end event and send just one
         // new word, occasionally the same word that began the old phrase.
         if (!rest.length && head === expected && cursor.consumedTokens > 1 &&
@@ -238,6 +349,18 @@ export class ReviewStream {
           if (prefix) {
             cursor.lastTranscript = prefix;
             cursor.consumedTokens = prefix.split(' ').length;
+          } else if (clippedLead(this.words[before],head)) {
+            // e.g. "من يبخل ۖ ومن يبخل": a replayed tail is not the
+            // beginning of the next phrase with its conjunction clipped.
+            const tokens = value.split(' ');
+            for (let n=Math.min(tokens.length,8); n>=2; --n) {
+              const replay = tokens.slice(0,n).join(' ');
+              if (this.pausePrefix.endsWith(' '+replay)) {
+                cursor.lastTranscript = replay;
+                cursor.consumedTokens = n;
+                break;
+              }
+            }
           }
         }
       }
@@ -264,6 +387,7 @@ export class ReviewStream {
       if (!selected || next > this.position) {
         this.position = next;
         this.lastHeard = transcript;
+        selectedInput = input;
         selected = cursor;
       }
       if (this.position === this.words.length) break;
@@ -278,7 +402,18 @@ export class ReviewStream {
       }
       this.cursor = selected;
     }
-    if (pending !== null) {
+    if (pending !== null && this.afterPause(pending)) {
+      // A later identical conjunction (6:121 has two) is not confirmation.
+      const candidates = alternatives.slice(0,5);
+      const lead = exactSpellings(this.words[pending]);
+      const paired = candidates.some(text=>this.confirmsPhrase(pending,text) ||
+        (this.repeatingLead && this.confirmsPhrase(pending,lead[0]+' '+text)));
+      if (paired) this.unconfirmed = null;
+      // A correction can arrive in two turns, including across a service
+      // restart. Only arm it after the rest of the passage is finished.
+      this.repeatingLead = !paired && before === this.words.length &&
+        lead.includes(normalizeArabic(candidates[0] || ''));
+    } else if (pending !== null) {
       // Only a corrected opening in a revised result or a separate repetition
       // can verify the dual. A later قال (7:24) must never verify it.
       const following = normalizeArabic(this.words[pending+1]);
@@ -289,7 +424,10 @@ export class ReviewStream {
       if (verified) this.unconfirmed = null;
     }
     if (this.unconfirmed === null) this.checkOpening(alternatives, isFinal);
-    if (selected) this.rememberPause(before);
+    if (pending === null && this.unconfirmed === null && selected) {
+      this.checkDroppedLead(before,alternatives,isFinal);
+    }
+    if (selected) this.rememberPause(before,selectedInput);
     return this.position;
   }
 }

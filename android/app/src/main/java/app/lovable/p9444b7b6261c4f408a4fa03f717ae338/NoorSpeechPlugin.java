@@ -229,7 +229,7 @@ public class NoorSpeechPlugin extends Plugin {
         recognizeIntent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline);
         if (continuousReview) {
             recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                (long) ReviewSpeechPolicy.COMPLETE_PAUSE_MS);
+                (long) ReviewSpeechPolicy.silenceLimit(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU));
             recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
                 (long) ReviewSpeechPolicy.POSSIBLE_PAUSE_MS);
             recognizeIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
@@ -268,10 +268,11 @@ public class NoorSpeechPlugin extends Plugin {
 
     private void openTurn() {
         turns.newPhrase();
-        recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
-        recognizer.setRecognitionListener(new Turn(generation));
+        if (recognizer == null) recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+        // Retire the previous listener even when reusing the bound service.
+        recognizer.setRecognitionListener(new Turn(++generation));
         armWatchdog(ReviewSpeechPolicy.START_TIMEOUT_MS, "CLIENT");
-        recognizer.startListening(intent);
+        recognizer.startListening(new Intent(intent));
     }
 
     private void clearWatchdog() {
@@ -295,9 +296,11 @@ public class NoorSpeechPlugin extends Plugin {
         if (!running || restarting) return;
         if ("CLIENT".equals(name) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.removeExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                (long) ReviewSpeechPolicy.silenceLimit(false));
         }
         int delay = turns.retryDelay(name);
-        if (delay >= 0) { scheduleRestart(delay); return; }
+        if (delay >= 0) { scheduleRestart(delay, false); return; }
         running = false;
         turns.stop();
         releaseRecognizer();
@@ -315,10 +318,12 @@ public class NoorSpeechPlugin extends Plugin {
 
     /** Android closed the turn but the reciter has not stopped: reopen in place. */
     private void scheduleRestart() {
-        scheduleRestart(continuousReview ? ReviewSpeechPolicy.NEXT_TURN_MS : RESTART_DELAY_MS);
+        // A successful final or end-of-segments is a terminal callback.
+        // Reuse the service after those only. A timeout/error rebuilds it.
+        scheduleRestart(continuousReview ? ReviewSpeechPolicy.NEXT_TURN_MS : RESTART_DELAY_MS, continuousReview);
     }
 
-    private void scheduleRestart(long delay) {
+    private void scheduleRestart(long delay, boolean reuse) {
         if (!running || restarting) return;
         restarting = true;
         clearWatchdog();
@@ -329,7 +334,7 @@ public class NoorSpeechPlugin extends Plugin {
             restarting = false;
             if (!running) return;
             try {
-                releaseRecognizer();
+                if (!reuse) releaseRecognizer();
                 openTurn();
             } catch (Exception error) {
                 if (continuousReview) { recoverTurn("CLIENT"); return; }

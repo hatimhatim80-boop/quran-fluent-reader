@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ReviewStream, type RecognitionFrame } from '@/utils/recitation/reviewStream';
+import { endsAtWaqf } from '@/utils/reviewText';
 import { useSpeech, openNativeAppSettings } from '@/hooks/useSpeech';
 import { dictateInAndroid } from '@/services/speechRecognition';
 
@@ -147,7 +148,11 @@ export function useRecitationAnswer({
       contextualStrings: stream.current.hints(),
       nextTurnHints: () => stream.current.hints(),
       onRecognitionFrame: frame => {
-        if (ticket === attempt.current) receive(frame);
+        if (ticket !== attempt.current) return;
+        const before = stream.current.position;
+        receive(frame);
+        const at = stream.current.position;
+        if (activeRef.current && at > before && endsAtWaqf(wordsRef.current[at-1])) return 'waqf';
       },
     });
     if (ticket !== attempt.current || !activeRef.current) return false;

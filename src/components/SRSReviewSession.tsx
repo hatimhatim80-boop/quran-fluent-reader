@@ -16,6 +16,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { captureTahfeezSettings, applyTahfeezSettings } from '@/utils/tahfeezSessionSettings';
 import { playAyahSequence, stopAudio, DEFAULT_RECITER_ID } from '@/services/quranAudio';
 import type { HifzPrompt } from '@/utils/tahfeezReviewRecitation';
+import { endsAtWaqf } from '@/utils/reviewText';
 import { useSpokenReveal } from '@/hooks/useSpokenReveal';
 import { useRecitationAnswer } from '@/hooks/useRecitationAnswer';
 import { toast } from 'sonner';
@@ -31,6 +32,7 @@ export interface CardRevealState {
   /** Number of words already uncovered (word-by-word modes). */
   revealedWords: number;
   unconfirmed?: number | null;
+  keepUnconfirmedHidden?: boolean;
   /** True when the whole ayah should be shown. */
   full: boolean;
 }
@@ -488,6 +490,8 @@ export function SRSReviewSession({
   const pendingWord = !answerRevealed && recitationAllowed && recitation.unconfirmed != null &&
     recitation.unconfirmed < spoken ? recitation.unconfirmed : null;
   const needsRepeat = pendingWord !== null && spoken === recitation.total;
+  const missedAfterStop = pendingWord !== null && pendingWord > 0 &&
+    prompt?.runs[pendingWord] === prompt?.runs[pendingWord-1] && endsAtWaqf(recitationWords[pendingWord-1]);
   const pendingLabel = pendingWord === null ? '' : recitationWords[pendingWord];
   const verifiedCount = spoken - (pendingWord === null ? 0 : 1);
   const finishing = recitation.completed && recitationAllowed && !answerRevealed;
@@ -942,6 +946,7 @@ export function SRSReviewSession({
             prompt,
             revealedWords: answerRevealed ? revealedWords : spoken,
             unconfirmed: pendingWord,
+            keepUnconfirmedHidden: missedAfterStop,
             full: answerRevealed && fullyRevealed,
           })}
           </ReviewDisplayContext.Provider>
@@ -951,7 +956,9 @@ export function SRSReviewSession({
           <div className="shrink-0 flex gap-2 items-center justify-center px-2 py-2 text-xs font-arabic text-muted-foreground"
             data-testid="listening-hint" style={{paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))'}}>
             <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
-            <span className="text-primary font-bold" role="status">{needsRepeat ? <>أعد «{pendingLabel}» وحدها</> :
+            <span className="text-primary font-bold" role="status">{missedAfterStop ?
+              (needsRepeat ? 'أعد أول كلمتين بعد الوقف' : 'تابع، فاتتني كلمة بعد الوقف') :
+              needsRepeat ? <>أعد «{pendingLabel}» وحدها</> :
               pendingWord !== null ? <>تابع، وراجع «{pendingLabel}»</> :
               recitation.status === 'try_again' ? 'أعد الكلمة التالية' : 'أستمع'}</span>
             <bdi dir="ltr" data-testid="recognized-count">{verifiedCount}/{recitation.total}</bdi>
@@ -1224,8 +1231,10 @@ export function SRSReviewSession({
                   </div>}
                   {pendingWord !== null && (
                     <div className="text-center font-arabic text-sm space-y-1" data-testid="opening-check">
-                      <p>لم يتأكّد سماع «{pendingLabel}». {needsRepeat ? 'أعدها وحدها، وستبقى بقية قراءتك محفوظة.' : 'تابع القراءة ثم أعدها وحدها.'}</p>
-                      {needsRepeat && (
+                      {missedAfterStop
+                        ? <p>لم ألتقط أول كلمة بعد الوقف. يمكنك المتابعة ثم إعادة الكلمة مع التي تليها دون فصل.</p>
+                        : <p>لم يتأكّد سماع «{pendingLabel}». {needsRepeat ? 'أعدها وحدها، وستبقى بقية قراءتك محفوظة.' : 'تابع القراءة ثم أعدها وحدها.'}</p>}
+                      {needsRepeat && !missedAfterStop && (
                         <Button type="button" size="sm" variant="outline" onClick={handleRevealAnswer}>
                           راجعتُ نطق «{pendingLabel}» بنفسي
                         </Button>

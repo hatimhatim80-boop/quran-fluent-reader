@@ -131,14 +131,14 @@ jobs:
       - name: Prepare isolated Android application for review testing
         if: startsWith(github.ref, 'refs/heads/apk-build-hifz-android-')
         run: |
-          echo "APP_VERSION_NAME=2027.01.02-r8" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=2027.01.02-r9" >> "$GITHUB_ENV"
           python3 - <<'PY'
           from pathlib import Path
           gradle = Path('android/app/build.gradle')
           app = 'app.lovable.p9444b7b6261c4f408a4fa03f717ae338'
-          gradle.write_text(gradle.read_text().replace('applicationId "' + app + '"', 'applicationId "' + app + '.review8"').replace('versionCode((', 'versionCode(2027010200 + ('))
+          gradle.write_text(gradle.read_text().replace('applicationId "' + app + '"', 'applicationId "' + app + '.review9"').replace('versionCode((', 'versionCode(2027010200 + ('))
           strings = Path('android/app/src/main/res/values/strings.xml')
-          strings.write_text(strings.read_text().replace('quran-fluent-reader', 'Quran Fluent • مراجعة ٨').replace(app, app + '.review8'))
+          strings.write_text(strings.read_text().replace('quran-fluent-reader', 'Quran Fluent • مراجعة ٩').replace(app, app + '.review9'))
           PY
 
       - name: Build Debug APK
@@ -157,17 +157,17 @@ jobs:
           mkdir -p release-output checks
           export QFR_KS_PASS=$(openssl rand -hex 24)
           echo "::add-mask::$QFR_KS_PASS"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/qfr.jks" -storetype PKCS12 -storepass:env QFR_KS_PASS -keypass:env QFR_KS_PASS -alias qfr -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Quran Fluent Review 8 Standalone"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/qfr.jks" -storetype PKCS12 -storepass:env QFR_KS_PASS -keypass:env QFR_KS_PASS -alias qfr -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Quran Fluent Review 9 Standalone"
           BT=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1 | xargs dirname)
-          APK=release-output/quran-fluent-review-8.apk
+          APK=release-output/quran-fluent-review-9.apk
           "$BT/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/qfr-aligned.apk"
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/qfr.jks" --ks-key-alias qfr --ks-pass env:QFR_KS_PASS --key-pass env:QFR_KS_PASS --out "$APK" "$RUNNER_TEMP/qfr-aligned.apk"
           rm -f "$RUNNER_TEMP/qfr.jks"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/zipalign" -c -P 16 4 "$APK"
           "$BT/aapt" dump badging "$APK" > checks/badging.txt
-          grep -F "package: name='app.lovable.p9444b7b6261c4f408a4fa03f717ae338.review8'" checks/badging.txt
-          grep -F "application-label:'Quran Fluent • مراجعة ٨'" checks/badging.txt
+          grep -F "package: name='app.lovable.p9444b7b6261c4f408a4fa03f717ae338.review9'" checks/badging.txt
+          grep -F "application-label:'Quran Fluent • مراجعة ٩'" checks/badging.txt
           grep -F 'android.permission.RECORD_AUDIO' checks/badging.txt
           grep 'launchable-activity:' checks/badging.txt
           unzip -tq "$APK"
@@ -180,7 +180,7 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/apk-build-hifz-android-')
         uses: actions/upload-artifact@v4
         with:
-          name: quran-fluent-review-8
+          name: quran-fluent-review-9
           path: release-output/*.apk
           if-no-files-found: error
 

@@ -21,8 +21,20 @@ export function dictationHint(token: string): string {
     .replace(/[\u200d\u0640]\u0654/gu, 'أ')
     .replace(/ٱلّ(?=َيۡل)/gu, 'الل')
     .replace(/ٱ/gu, 'ا')
-    .replace(/وٰ/gu, 'ا')
+    // A small alif above waw in الصلاة represents an alif, while وَٰ
+    // in السماوات is an ordinary waw followed by the long vowel.
+    .replace(/وٰ(?=ة)/gu, 'ا')
+    .replace(/وٰا/gu, 'ا')
     .replace(/ىٰ/gu, 'ى')
-    .replace(/[\u064b-\u065f\u0670\u06d6-\u06ed\u200d\u0640]/gu, '')
-    .replace(/ءَ?ا/gu, 'آ');
+    .replace(/[\u064b-\u065f\u06d6-\u06ed\u200d\u0640]/gu, '')
+    // Preserve conventional spellings before expanding the remaining
+    // long vowels. Otherwise الشياطين and ليجادلوكم lose their alifs in
+    // the very phrases being sent to the speech recognizer.
+    .replace(/هٰ(?=ذ|ؤل|تن|نا)/gu, 'ه')
+    .replace(/ذٰ(?=ل)/gu, 'ذ')
+    .replace(/لٰ(?=كن|ئك)/gu, 'ل')
+    .replace(/إلٰه/gu, 'إله')
+    .replace(/رحمٰن/gu, 'رحمن')
+    .replace(/ٰ/gu, 'ا')
+    .replace(/ءا/gu, 'آ');
 }

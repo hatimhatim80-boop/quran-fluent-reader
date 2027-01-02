@@ -21,7 +21,7 @@ export interface RecognitionCallbacks {
 
 export interface RecognitionOptions {
   /** Raw turns preserve segment boundaries, revised partials and repeated words. */
-  onRecognitionFrame?: (frame: import('@/utils/recitation/reviewStream').RecognitionFrame) => void;
+  onRecognitionFrame?: (frame: import('@/utils/recitation/reviewStream').RecognitionFrame) => void | 'waqf';
   /** Quran words/phrases that bias the native recognizer towards the recited text. */
   contextualStrings?: string[];
   nextTurnHints?: () => string[];
@@ -233,11 +233,25 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
       const plugin = getNoorPlugin();
       if (this.finalDelivered || this.stopRequested) { await this.finish(); return false; }
       const current = () => this.callbacks === callbacks && !this.finalDelivered;
+      // Prepare the next words as the marked word is recognized, before
+      // Android ends the turn. Never interrupt a running recognition request.
+      let lastHints = '';
+      const prepareNext = () => {
+        if (!current() || !options.nextTurnHints || this.stopRequested) return;
+        const contextualStrings = options.nextTurnHints();
+        const key = contextualStrings.join('\n');
+        if (lastHints === key) return;
+        lastHints = key;
+        void plugin.updateReviewHints?.({contextualStrings})?.catch(() => {
+          if (lastHints === key) lastHints = '';
+        });
+      };
       const frame = (data: Record<string,unknown>, text: string, isFinal: boolean) => {
         if (!current() || !options.onRecognitionFrame) return;
         const alternatives = Array.isArray(data.alternatives) ? data.alternatives : [];
         const hypotheses = [...new Set([text, ...alternatives.filter((s): s is string => typeof s === 'string')])];
-        options.onRecognitionFrame({alternatives:hypotheses.slice(0,5),isFinal});
+        const boundary = options.onRecognitionFrame({alternatives:hypotheses.slice(0,5),isFinal});
+        if (boundary === 'waqf') prepareNext();
       };
       this.listeners = [
         await plugin.addListener('partialResults', data => {
@@ -269,9 +283,7 @@ class NoorNativeProvider implements QuranSpeechRecognitionProvider {
             // End-of-speech is not yet a new turn: a final can still arrive.
             // Prepare the next words early, without discarding that cursor.
             if (data.state !== 'phraseEnd') options.onRecognitionFrame?.({ alternatives:[], isFinal:true });
-            if (options.nextTurnHints && !this.stopRequested && data.state !== 'newPhrase') {
-              void plugin.updateReviewHints?.({contextualStrings:options.nextTurnHints()})?.catch(() => {});
-            }
+            if (data.state !== 'newPhrase') prepareNext();
             return;
           }
           if (data?.state === 'speaking') {

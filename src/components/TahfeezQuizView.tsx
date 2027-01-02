@@ -698,7 +698,7 @@ export function TahfeezQuizView({
         // text participates in layout even while masked, so revealing it
         // cannot shift adjacent words, change line wrapping or overlap a blank.
         if (reviewPage && isBlanked && !isActive) {
-          const checkWord = !shouldHide && key === unconfirmedKey;
+          const checkWord = key === unconfirmedKey;
           const palette = shouldShowAsRevealedAyah
             ? REVEALED_AYAH_COLORS[revealedAyahColor] || REVEALED_AYAH_COLORS.green
             : REVEALED_WORD_COLORS[revealedColor] || REVEALED_WORD_COLORS.green;

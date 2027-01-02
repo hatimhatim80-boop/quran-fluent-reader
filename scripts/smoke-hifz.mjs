@@ -590,6 +590,55 @@ try {
   await page.locator('[data-revealed="true"]').waitFor();
   assert.equal(await page.locator('[data-revealed-ayah="true"]').count(),37);
   console.log('PASS 6:158 complete 37/37 preserving both stops and a split word');
+
+  // 6:121 follows two other hidden ayat. Simulate a recognizer restart
+  // and a connected sun letter, then a completely missing short opener.
+  await page.waitForTimeout(600);
+  await page.goto(base + '/sessions');
+  await btn('تغيير نطاق المراجعة').click();
+  await test('session-title-preview-name').waitFor();
+  await page.getByRole('button',{name:/ص\s*150/}).first().click();
+  await page.getByRole('tab', {name:'الصفحات'}).click();
+  await page.getByPlaceholder('بحث عن صفحة...').fill('143');
+  await page.getByText('الصفحة 143', {exact:true}).first().click();
+  await page.getByTestId('session-title-preview-name').filter({hasText:'143'}).waitFor();
+  if (await confirmPage.isVisible()) await confirmPage.click();
+  await test('tahfeez-session-review-settings').getByText('إخفاء آيات', {exact:true}).click();
+  await test('hide-ayat-3').click();
+  await test('start-review').click();
+  await page.locator('[data-page="143"][data-verse-index="0"]').waitFor();
+  await assertFitted('6:119–121');
+  await waitWords(0,62);
+  const passage121=await test('review-live').locator('[data-review-token] [data-review-text]').allTextContents();
+  assert.equal(passage121.length,62);
+  await revealControls();
+  await test('recite-answer').click();
+  await hiddenControls();
+  await segment(passage121.slice(0,42).join(' '));
+  await waitWords(42,20);
+  await segment('ولا تأكلوا مما لم يذكر اسم الله عليه وإنه لفسق');
+  await waitWords(52,10);
+  await page.evaluate(()=>{window.oldSpeech=window.testSpeech;window.testSpeech.onend();});
+  await page.waitForFunction(()=>window.testSpeech!==window.oldSpeech);
+  await transcript('وإن شياطين');
+  await waitWords(54,8);
+  const pair=page.locator('[data-revealed-word="true"] [data-review-text]');
+  assert.deepEqual((await pair.allTextContents()).slice(-2),passage121.slice(52,54));
+  assert.equal(await pair.nth(53).isVisible(),true);
+  await snap('18-anaam-121');
+  await segment('وإن شياطين ليوحون إلى أوليائهم ليجادلوكم');
+  await waitWords(58,4);
+  await segment('أطعتموهم إنكم لمشركون');
+  await waitWords(61,1);
+  const missed121=page.locator('[data-unconfirmed="true"][data-blanked="true"]');
+  await missed121.waitFor({state:'attached'});
+  assert.equal(await missed121.locator('[data-review-text]').isVisible(),false);
+  assert.equal(await test('recognized-count').textContent(),'61/62');
+  await snap('19-resume-121');
+  await transcript('وإن أطعتموهم');
+  await page.locator('[data-revealed="true"]').waitFor();
+  assert.equal(await page.locator('[data-revealed-ayah="true"]').count(),62);
+  console.log('PASS 6:121 wasl after restart, missed opener stays hidden, correction in context, 62/62');
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) {

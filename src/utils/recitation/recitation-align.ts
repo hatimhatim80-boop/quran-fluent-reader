@@ -2,6 +2,7 @@
 // revision faa0faf9a0cfa3c9053869e27351c17a587c6a35. Android and browser share this alignment code.
 import type { WordByWordEngine } from "./word-by-word-engine";
 import { normalizeArabic } from "./quranHelpers";
+import { matchConnected } from "./connectedSpeech";
 import { isMergedPairToken, isMergedTripleToken } from "./merged-token-split";
 import { isQuranWordCorrect } from "./arabic-compare";
 import { matchesAssimilatedLamVariant, matchesFinalHamzaAlefVariant, matchesGeminateMimVariant, matchesRasmVariant } from "./orthography-variants";
@@ -207,6 +208,21 @@ export class RecitationTranscriptCursor {
       ) {
         eng.handleSpoken(expectedRaw);
       }
+      if (eng.getState().pos === posBeforeToken) {
+        const neighbor = (offset: number) => {
+          const index = spokenIdx[pos + offset];
+          return index === absIdx + offset && flat[index]?.s === flat[absIdx].s &&
+            flat[index]?.a === flat[absIdx].a ? flat[index].word : undefined;
+        };
+        const linked = matchConnected(neighbor(-1),expectedRaw,neighbor(1),allTokens[i],allTokens[i+1]);
+        if (linked) {
+          const [words,tokens] = linked;
+          for (let j=0; j<words; ++j) eng.handleSpoken(flat[spokenIdx[pos+j]].word);
+          onAlign?.({token:allTokens[i],expected:expectedRaw,expectedNorm,accepted:true,isFinal});
+          i += tokens;
+          continue;
+        }
+      }
       onAlign?.({
         token: allTokens[i],
         expected: expectedRaw,
@@ -299,4 +315,5 @@ function splitAccepted(token: string, words: string[]): boolean {
   };
   return cut(0, 0);
 }
+
 

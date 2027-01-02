@@ -191,3 +191,76 @@ describe('Waqf and short recognition turns',()=>{
     expect(cases).toBe(4274);
   },30000);
 });
+
+describe('connected recitation after waqf in 6:121',()=>{
+  const page=tokenizeReviewPage(parseMushafText(readFileSync('public/data/mushaf.txt','utf8'))[142].text,143);
+  const verse=page.ayahGroups[2].map(t=>t.text);
+  const first='ولا تأكلوا مما لم يذكر اسم الله عليه وإنه لفسق';
+  const middle='وإن الشياطين ليوحون إلى أوليائهم ليجادلوكم';
+  const end='وإن أطعتموهم إنكم لمشركون';
+  const send=(stream:ReviewStream,text:string,final=true)=>
+    stream.accept({alternatives:text ? [text] : [], isFinal:final});
+
+  it('uses the ordinary written form of the upcoming phrase at both pauses',()=>{
+    expect(page.verseNumbers[2]).toBe(121);
+    const s=new ReviewStream(verse);
+    expect(send(s,first)).toBe(10);
+    expect(s.hints()[0]).toBe('وإن الشياطين');
+    expect(s.hints()).toContain('الشياطين ليوحون');
+    expect(dictationHint(verse[15])).toBe('ليجادلوكم');
+    expect(send(s,middle)).toBe(16);
+    expect(s.hints()[0]).toBe('وإن أطعتموهم');
+    expect(send(s,end)).toBe(20);
+    expect(s.unconfirmed).toBeNull();
+    expect(dictationHint('ذَٰلِكَ')).toBe('ذلك');
+    expect(dictationHint('ٱلرَّحۡمَٰنِ')).toBe('الرحمن');
+    expect(dictationHint('ٱلصَّلَوٰةَ')).toBe('الصلاة');
+  });
+  it('handles a connected article, revised results, and word fragments across restarts',()=>{
+    for (const phrase of ['وإن شياطين','وإن لشياطين','وإن اشياطين','وإنشياطين','وإنش ياطين','و إنشياطين']) {
+      const s=new ReviewStream(verse);
+      send(s,first);
+      send(s,'');
+      expect(send(s,phrase+' ليوحون',false),phrase).toBe(13);
+      expect(s.unconfirmed).toBeNull();
+    }
+    const s=new ReviewStream(verse);
+    expect([first,'وإن الشيا','','طين ليوحون'].map(t=>send(s,t,false))).toEqual([10,11,11,13]);
+    expect(positions(verse.join(' '),[first,'و','إن','شيا','طين'])).toEqual([10,10,11,11,12]);
+    expect(positions(verse.join(' '),[first,'إن','الشياطين'])).toEqual([10,10,12]);
+    expect(positions(verse.join(' '),[first,'وين شياطين'])).toEqual([10,12]);
+  });
+  it('preserves the article rules and rejects a different noun or a noncontiguous prompt',()=>{
+    expect(positions(verse.join(' '),[first,'وإن الشيطان','الشياطون','شياطين'])).toEqual([10,11,11,12]);
+    expect(positions(verse.slice(10,12).join(' '),['وإن شياطين'],[1,2])).toEqual([1]);
+    expect(positions('إِنَّ ٱلشَّمۡسَ',['إن شمس'])).toEqual([2]);
+    expect(positions('ذَٰلِكَ ٱلۡكِتَٰبُ',['ذلك لكتاب'])).toEqual([2]);
+    expect(positions('إِنَّ ٱلۡحَمۡدُ',['إن حمد'])).toEqual([1]);
+    expect(positions('إِنَّۗ ٱلشَّمۡسَ',['إن شمس'])).toEqual([1]);
+  });
+  it('does not count a missing lead or use the second وإن to verify the first',()=>{
+    const s=new ReviewStream(verse);
+    expect([first,'الشياطين','','ليوحون','إلى أوليائهم ليجادلوكم',end].map(t=>send(s,t))).toEqual([10,10,10,13,16,20]);
+    expect(s.unconfirmed).toBe(10);
+    send(s,'وإن أطعتموهم');
+    expect(s.unconfirmed).toBe(10);
+    send(s,'وإن');
+    expect(s.unconfirmed).toBe(10);
+    send(s,'');
+    send(s,'الشياطين');
+    expect(s.unconfirmed).toBeNull();
+    const whole=new ReviewStream(verse);
+    send(whole,first);
+    expect(send(whole,'الشياطين ليوحون إلى أوليائهم ليجادلوكم '+end)).toBe(20);
+    expect(whole.unconfirmed).toBe(10);
+    send(whole,'وإن شياطين');
+    expect(whole.unconfirmed).toBeNull();
+  });
+  it('does not mistake the preceding phrase for the next one',()=>{
+    const s=new ReviewStream(['أَلَا','بِذِكۡرِ','ٱللَّهِۗ','أَلَا','بِذِكۡرِ','ٱللَّهِ']);
+    expect(send(s,'ألا بذكر الله')).toBe(3);
+    send(s,'');
+    expect(send(s,'ألا بذكر الله')).toBe(3);
+    expect(s.unconfirmed).toBeNull();
+  });
+});

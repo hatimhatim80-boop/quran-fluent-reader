@@ -39,6 +39,19 @@ public class ReviewSpeechPolicyTest {
         assertEquals(-1,p.retryDelay("CLIENT"));
     }
 
+    @Test public void aBreathCanStayInTheActiveSegmentWithoutSlowingFallback() {
+        assertTrue(ReviewSpeechPolicy.silenceLimit(true) >= 1500);
+        assertEquals(950,ReviewSpeechPolicy.silenceLimit(false));
+        assertTrue(ReviewSpeechPolicy.NEXT_TURN_MS <= 40);
+        ReviewSpeechPolicy p = new ReviewSpeechPolicy();
+        p.start();
+        p.partialTimeout();
+        p.speechEnded();
+        p.newPhrase();
+        assertFalse(p.isEnding());
+        assertEquals(ReviewSpeechPolicy.RESULT_TIMEOUT_MS,p.partialTimeout());
+    }
+
     @Test public void transientFailuresBackOffButPermissionsAreNeverRetried() {
         ReviewSpeechPolicy policy = new ReviewSpeechPolicy();
         policy.start();

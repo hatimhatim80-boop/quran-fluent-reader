@@ -2,6 +2,9 @@ package app.lovable.p9444b7b6261c4f408a4fa03f717ae338;
 
 /** Turn-level retry policy for an explicitly active review. */
 final class ReviewSpeechPolicy {
+    // Give segmented recognizers room for a breath at waqf while keeping
+    // partial words live. Final-only fallback services keep the short limit.
+    static final int SEGMENT_PAUSE_MS = 1650;
     static final int COMPLETE_PAUSE_MS = 950;
     static final int POSSIBLE_PAUSE_MS = 550;
     static final int MINIMUM_MS = 550;
@@ -12,6 +15,10 @@ final class ReviewSpeechPolicy {
     // for a missing final. Allow extra time for final-only recognizers.
     static final int END_TIMEOUT_MS = 900;
     static final int EMPTY_END_TIMEOUT_MS = 2100;
+    static int silenceLimit(boolean segmented) {
+        return segmented ? SEGMENT_PAUSE_MS : COMPLETE_PAUSE_MS;
+    }
+
     private boolean ended;
     private boolean partial;
 

@@ -244,6 +244,32 @@ describe('Android microphone bridge with simulated Android callbacks', () => {
     expect(mock.plugin.start).toHaveBeenCalledOnce();
   });
 
+  it('prepares the connected phrase at waqf and preserves a split sun-letter word over a restart', async () => {
+    await render('لَفِسۡقٞۗ وَإِنَّ ٱلشَّيَٰطِينَ لَيُوحُونَ');
+    await act(async () => { expect(await answer.start()).toBe(true); });
+    const state=mock.events.get('listeningState')!;
+    const partial=mock.events.get('partialResults')!;
+    await act(async () => { partial({text:'لفسق'}); });
+    expect(answer.position).toBe(1);
+    expect(mock.plugin.updateReviewHints).toHaveBeenCalledWith({
+      contextualStrings:expect.arrayContaining(['وإن الشياطين']),
+    });
+    await act(async () => {
+      state({state:'phraseEnd'});
+      state({state:'restarting'});
+      partial({text:'وإن الشيا'});
+    });
+    expect(answer.position).toBe(2);
+    await act(async () => {
+      state({state:'restarting'});
+      partial({text:'طين ليوحون'});
+    });
+    expect(answer.position).toBe(4);
+    expect(answer.completed).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(mock.plugin.start).toHaveBeenCalledOnce();
+  });
+
   it('ignores a delayed result after the expected words change', async () => {
     let finish!: (value: {text: string}) => void;
     mock.plugin.dictate.mockImplementation(() => new Promise(resolve => {finish = resolve;}));

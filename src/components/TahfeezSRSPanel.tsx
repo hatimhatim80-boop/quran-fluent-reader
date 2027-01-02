@@ -318,7 +318,7 @@ function TahfeezReviewCardContent({ state, pageMap }: {
     const follow = () => {
       if (scroller.scrollHeight <= scroller.clientHeight + 1) return;
       const shown = root.querySelectorAll<HTMLElement>('[data-revealed-word], [data-revealed-ayah]');
-      const target = root.querySelector<HTMLElement>('[data-blanked="true"]') ??
+      const target = root.querySelector<HTMLElement>('[data-blanked="true"]:not([data-unconfirmed="true"])') ??
         root.querySelector<HTMLElement>('[data-unconfirmed="true"]') ??
         shown[full && revealedWords > 0 ? shown.length - 1 : 0];
       if (!target) return;
@@ -336,7 +336,7 @@ function TahfeezReviewCardContent({ state, pageMap }: {
     const observer = new ResizeObserver(follow);
     observer.observe(scroller);
     return () => { observer.disconnect(); cancelAnimationFrame(animation); clearTimeout(settled); };
-  }, [prompt?.key, full, revealedWords]);
+  }, [prompt?.key, full, revealedWords, state.unconfirmed]);
 
   return (
     <div ref={rootRef} className="min-h-full">
@@ -345,11 +345,13 @@ function TahfeezReviewCardContent({ state, pageMap }: {
         if (!page) return null;
         const whole = part.wholeAyahIds.length > 0;
         const visible = visibleHifzKeys(part, full ? prompt.words.length : revealedWords);
+        const pending = state.unconfirmed == null ? undefined : part.keys[state.unconfirmed - part.offset];
+        if (!full && state.keepUnconfirmedHidden && pending) visible.delete(pending);
         return (
           <section key={part.page} data-review-page={part.page} data-visible-words={visible.size}>
             <TahfeezQuizView
               reviewPage
-              unconfirmedKey={state.unconfirmed == null ? undefined : part.keys[state.unconfirmed - part.offset]}
+              unconfirmedKey={pending}
               page={page}
               quizSource="auto"
               storedItems={[]}
